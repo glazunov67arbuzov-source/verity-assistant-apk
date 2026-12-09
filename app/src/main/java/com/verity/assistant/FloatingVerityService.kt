@@ -295,14 +295,14 @@ class FloatingVerityService : Service() {
             val rate = prefs.getFloat("tts_rate", 1.05f)
             tts?.setPitch(pitch)
             tts?.setSpeechRate(rate)
-            val clean = text.replace(Regex("[^\p{L}\p{N}\p{P}\p{Z}]"), "")
+            val clean = text.replace(Regex("""[^\p{L}\p{N}\p{P}\p{Z}]"""), "")
             tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "verity_utt")
         }
     }
 
     private fun startTalkingAnimation(text: String) {
         talkAnimRunnable?.let { handler.removeCallbacks(it) }
-        val words = text.trim().split(Regex("\s+")).size.coerceAtLeast(1)
+        val words = text.trim().split(Regex("""\s+""")).size.coerceAtLeast(1)
         val totalToggles = (words * 4).coerceIn(6, 36)
         var step = 0
 
