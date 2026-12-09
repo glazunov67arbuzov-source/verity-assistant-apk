@@ -289,7 +289,6 @@ class FloatingVerityService : Service() {
         val actualMs = if (durationMs > 0L) durationMs else prefs.getInt("bubble_duration_sec", 8) * 1000L
         startTalkingAnimation(text)
         showSpeechBubble(text, actualMs)
-        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         if (ttsReady && prefs.getBoolean("tts_enabled", true)) {
             val pitch = prefs.getFloat("tts_pitch", 1.1f)
             val rate = prefs.getFloat("tts_rate", 1.05f)
