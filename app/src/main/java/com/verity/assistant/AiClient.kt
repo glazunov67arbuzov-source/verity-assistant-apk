@@ -49,16 +49,11 @@ object AiClient {
             return AiResult("Укажите API-ключ ИИ в настройках Верити!")
         }
 
-        val fullSystem = "$systemPrompt
-
-$ACTION_PROTOCOL"
+        val fullSystem = "$systemPrompt\n\n$ACTION_PROTOCOL"
         val userContent = buildString {
             append("Запрос пользователя: ").append(userPrompt)
             if (screenSummary.isNotBlank()) {
-                append("
-
-Элементы на экране сейчас:
-").append(screenSummary)
+                append("\n\nЭлементы на экране сейчас:\n").append(screenSummary)
             }
         }
 
