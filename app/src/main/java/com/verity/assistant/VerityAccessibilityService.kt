@@ -43,8 +43,7 @@ class VerityAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return ""
         val lines = mutableListOf<String>()
         collectNodes(root, lines, 0)
-        return lines.take(45).joinToString("
-")
+        return lines.take(45).joinToString("\n")
     }
 
     private fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
