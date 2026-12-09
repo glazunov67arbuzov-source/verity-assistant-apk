@@ -155,7 +155,7 @@ object AiClient {
             doOutput = true
         }
         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val stream = (if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream) ?: return "{}"
         return BufferedReader(InputStreamReader(stream)).use { it.readText() }
     }
 
