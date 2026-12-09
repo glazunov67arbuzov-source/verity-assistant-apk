@@ -391,7 +391,7 @@ class FloatingVerityService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "Верити"
+            text = "Верити Ассистент"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD60A"))
@@ -585,8 +585,7 @@ class FloatingVerityService : Service() {
         speak("Думаю...", 2000L)
         val acc = VerityAccessibilityService.instance
         val telemetry = getDeviceTelemetry()
-        val screenSummary = telemetry + "
-" + acc?.describeScreen().orEmpty()
+        val screenSummary = telemetry + "\n" + acc?.describeScreen().orEmpty()
 
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         val provider = prefs.getString("ai_provider", "Gemini") ?: "Gemini"
@@ -686,7 +685,7 @@ class FloatingVerityService : Service() {
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
         val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("Верити активна")
+            .setContentTitle("Верити Ассистент активен")
             .setContentText("Нажмите на смайлик на экране, чтобы открыть меню или чат с ИИ")
             .setSmallIcon(R.drawable.verity_mascot)
             .build()
