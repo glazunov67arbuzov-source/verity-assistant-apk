@@ -14,6 +14,7 @@ import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
 import kotlin.math.cos
 import kotlin.math.sin
@@ -61,7 +62,7 @@ class VerityAccessibilityService : AccessibilityService() {
                 node.isClickable -> "btn"
                 else -> "text"
             }
-            out.add("[$kind] "$label" @($cx,$cy)")
+            out.add("[$kind] '$label' @($cx,$cy)")
         }
         for (i in 0 until node.childCount) {
             collectNodes(node.getChild(i), out, depth + 1)
@@ -76,7 +77,7 @@ class VerityAccessibilityService : AccessibilityService() {
         try {
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
-                mainExecutor,
+                ContextCompat.getMainExecutor(this),
                 object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         try {
@@ -86,8 +87,12 @@ class VerityAccessibilityService : AccessibilityService() {
                                 callback(null)
                                 return
                             }
-                            val softBmp = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
+                            val softBmp: Bitmap? = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
                             hwBmp.recycle()
+                            if (softBmp == null) {
+                                callback(null)
+                                return
+                            }
                             val maxW = 720
                             val scale = if (softBmp.width > maxW) maxW.toFloat() / softBmp.width else 1f
                             val scaled = Bitmap.createScaledBitmap(
