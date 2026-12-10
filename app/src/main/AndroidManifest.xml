@@ -17,7 +17,7 @@
         android:label="@string/app_name"
         android:icon="@drawable/verity_mascot"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Verity">
+        android:theme="@style/Theme.VerityAssistant">
 
         <activity
             android:name=".MainActivity"
