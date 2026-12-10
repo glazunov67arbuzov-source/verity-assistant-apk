@@ -86,7 +86,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
         }
         val subtitle = TextView(this).apply {
-            text = "v3.0  •  Умный ИИ на вашем экране"
+            text = "v3.1  •  Умный ИИ на вашем экране"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD60A"))
