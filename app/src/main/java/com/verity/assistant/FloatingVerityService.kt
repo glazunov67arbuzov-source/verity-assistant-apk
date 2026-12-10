@@ -1,32 +1,46 @@
 package com.verity.assistant
 
 import android.app.*
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.*
-import android.provider.Settings
-import android.content.pm.PackageManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
-import androidx.core.content.ContextCompat
 import android.view.*
 import android.widget.*
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.concurrent.thread
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 class FloatingVerityService : Service() {
+
+    companion object {
+        const val MAX_AGENT_STEPS = 10
+        const val ACTION_ASK_VOICE = "com.verity.assistant.ACTION_ASK_VOICE"
+
+        @Volatile
+        var isRunning = false
+    }
 
     private lateinit var windowManager: WindowManager
     private lateinit var mascotView: ImageView
@@ -37,6 +51,10 @@ class FloatingVerityService : Service() {
 
     private var torchOn = false
     private var autoTalkEnabled = true
+    private var screenReactEnabled = true
+    private var notifReadEnabled = true
+    private var lastNotifSender = ""
+
     private var initialX = 0
     private var initialY = 0
     private var touchX = 0f
@@ -50,17 +68,40 @@ class FloatingVerityService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var talkAnimRunnable: Runnable? = null
     private var physicsRunnable: Runnable? = null
+    private var moveAnimRunnable: Runnable? = null
+    private var autoScrollRunnable: Runnable? = null
     private var hideBubbleRunnable: Runnable? = null
+    @Volatile private var isChatDialogueActive = false
+    private var chatDialogueSessionId = 0
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var lowBatteryWarned = false
 
+    private val notifReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != VerityNotificationListener.ACTION_INCOMING_MSG) return
+            if (!notifReadEnabled) return
+            val sender = intent.getStringExtra("sender").orEmpty()
+            val app = intent.getStringExtra("app").orEmpty()
+            val text = intent.getStringExtra("text").orEmpty()
+            val hasQuestion = intent.getBooleanExtra("has_question", false)
+            if (sender.isBlank() || text.isBlank()) return
+            lastNotifSender = sender
+            val msg = if (hasQuestion) {
+                "Сообщение в $app от $sender: «$text». Ответишь ему?"
+            } else {
+                "Сообщение в $app от $sender: «$text»"
+            }
+            speak(msg, 7500L)
+        }
+    }
+
     private val tapPhrases = listOf(
         "Привет! Я Верити, чем помочь?",
         "Напиши мне в поле ниже, я отвечу!",
-        "Могу нарисовать что-нибудь или включить фонарик!",
-        "Двигай меня или подбрось вверх!",
+        "Могу нарисовать дом или котика, сыграть в шахматы или пройти osu!!",
+        "Двигай меня или скажи «иди в угол»!",
         "Я вижу экран, если включены спец. возможности ✨"
     )
     private val idlePhrases = listOf(
@@ -72,10 +113,41 @@ class FloatingVerityService : Service() {
 
     private val idleTalkRunnable = object : Runnable {
         override fun run() {
-            if (autoTalkEnabled && menuView == null) {
+            if (autoTalkEnabled && menuView == null && VerityAccessibilityService.instance?.isOsuReacting != true) {
                 speak(idlePhrases.random())
             }
-            handler.postDelayed(this, (28000L..48000L).random())
+            handler.postDelayed(this, (35000L..55000L).random())
+        }
+    }
+
+    private val screenReactionRunnable = object : Runnable {
+        override fun run() {
+            val acc = VerityAccessibilityService.instance
+            val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+            val provider = prefs.getString("ai_provider", "Gemini") ?: "Gemini"
+            val model = prefs.getString("ai_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
+            val apiKey = prefs.getString("ai_key", "") ?: ""
+            val sysPrompt = prefs.getString("ai_prompt", "Ты Верити — весёлый и умный экранный помощник.") ?: ""
+
+            if (autoTalkEnabled && screenReactEnabled && menuView == null &&
+                acc != null && !acc.isOsuReacting && apiKey.isNotBlank() &&
+                (provider == "Gemini" || provider == "OpenRouter")
+            ) {
+                val summary = acc.describeScreen()
+                acc.captureScreenshotBase64 { b64 ->
+                    thread {
+                        val reaction = try {
+                            AiClient.askScreenReaction(provider, model, apiKey, summary, b64, sysPrompt)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (!reaction.isNullOrBlank()) {
+                            handler.post { speak(reaction, 5000L) }
+                        }
+                    }
+                }
+            }
+            handler.postDelayed(this, 55000L)
         }
     }
 
@@ -83,10 +155,14 @@ class FloatingVerityService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         startForegroundNotification()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        autoTalkEnabled = prefs.getBoolean("auto_talk_enabled", true)
+        screenReactEnabled = prefs.getBoolean("screen_react_enabled", true)
+        notifReadEnabled = prefs.getBoolean("notif_read_enabled", true)
         val sizeDp = prefs.getInt("mascot_size_dp", 68)
         val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
 
@@ -108,20 +184,37 @@ class FloatingVerityService : Service() {
         }
 
         windowManager.addView(mascotView, mascotParams)
+
+        ContextCompat.registerReceiver(
+            this,
+            notifReceiver,
+            IntentFilter(VerityNotificationListener.ACTION_INCOMING_MSG),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
         initTts()
-        speak("Привет! Я Верити — теперь с ИИ, голосом и физикой!", 3800L)
-        handler.postDelayed(idleTalkRunnable, 28000L)
+        if (autoTalkEnabled) {
+            speak("Привет! Я Верити — умею до 10 шагов, рисовать, читать чаты и играть в osu!!", 3800L)
+        }
+        handler.postDelayed(idleTalkRunnable, 35000L)
+        handler.postDelayed(screenReactionRunnable, 40000L)
         handler.postDelayed(batteryMonitorRunnable, 15000L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        autoTalkEnabled = prefs.getBoolean("auto_talk_enabled", true)
+        screenReactEnabled = prefs.getBoolean("screen_react_enabled", true)
+        notifReadEnabled = prefs.getBoolean("notif_read_enabled", true)
         val sizeDp = prefs.getInt("mascot_size_dp", 68)
         val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
         if (::mascotView.isInitialized) {
             mascotParams.width = sizePx
             mascotParams.height = sizePx
             try { windowManager.updateViewLayout(mascotView, mascotParams) } catch (_: Exception) {}
+        }
+        if (intent?.action == ACTION_ASK_VOICE) {
+            handler.post { startVoiceInput() }
         }
         return START_STICKY
     }
@@ -137,6 +230,7 @@ class FloatingVerityService : Service() {
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
                 stopPhysics()
+                stopMoveAnim()
                 initialX = mascotParams.x
                 initialY = mascotParams.y
                 touchX = event.rawX
@@ -168,7 +262,9 @@ class FloatingVerityService : Service() {
             }
             MotionEvent.ACTION_UP -> {
                 if (!isDragging) {
-                    speak(tapPhrases.random())
+                    if (autoTalkEnabled) {
+                        speak(tapPhrases.random())
+                    }
                     toggleMenu()
                 } else {
                     val dm = resources.displayMetrics
@@ -185,6 +281,7 @@ class FloatingVerityService : Service() {
 
     private fun startPhysicsDrop(startVx: Float, startVy: Float) {
         stopPhysics()
+        stopMoveAnim()
         val dm = resources.displayMetrics
         val maxX = (dm.widthPixels - mascotParams.width).coerceAtLeast(0)
         val maxY = (dm.heightPixels - mascotParams.height - 80).coerceAtLeast(0)
@@ -238,6 +335,73 @@ class FloatingVerityService : Service() {
         physicsRunnable = null
     }
 
+    private fun stopMoveAnim() {
+        moveAnimRunnable?.let { handler.removeCallbacks(it) }
+        moveAnimRunnable = null
+    }
+
+    private fun animateMascotTo(targetX: Int, targetY: Int) {
+        stopPhysics()
+        stopMoveAnim()
+        val dm = resources.displayMetrics
+        val maxX = (dm.widthPixels - mascotParams.width).coerceAtLeast(0)
+        val maxY = (dm.heightPixels - mascotParams.height - 40).coerceAtLeast(0)
+        val tx = targetX.coerceIn(0, maxX)
+        val ty = targetY.coerceIn(40, maxY)
+        val startX = mascotParams.x
+        val startY = mascotParams.y
+        val steps = 22
+        var cur = 0
+
+        val runnable = object : Runnable {
+            override fun run() {
+                cur++
+                val t = cur / steps.toFloat()
+                val ease = 1f - (1f - t) * (1f - t)
+                mascotParams.x = (startX + (tx - startX) * ease).toInt()
+                mascotParams.y = (startY + (ty - startY) * ease).toInt()
+                try { windowManager.updateViewLayout(mascotView, mascotParams) } catch (_: Exception) {}
+                if (cur < steps) {
+                    handler.postDelayed(this, 16L)
+                } else {
+                    moveAnimRunnable = null
+                }
+            }
+        }
+        moveAnimRunnable = runnable
+        handler.post(runnable)
+    }
+
+    private fun orbitMascotAround(centerX: Int, centerY: Int, loops: Int = 2) {
+        stopPhysics()
+        stopMoveAnim()
+        val dm = resources.displayMetrics
+        val maxX = (dm.widthPixels - mascotParams.width).coerceAtLeast(0)
+        val maxY = (dm.heightPixels - mascotParams.height - 40).coerceAtLeast(0)
+        val radius = (90 * dm.density).toInt()
+        val totalSteps = loops * 40
+        var step = 0
+
+        val runnable = object : Runnable {
+            override fun run() {
+                val angle = (step.toDouble() / 40.0) * 2.0 * PI
+                val nx = (centerX - mascotParams.width / 2 + cos(angle) * radius).toInt().coerceIn(0, maxX)
+                val ny = (centerY - mascotParams.height / 2 + sin(angle) * radius).toInt().coerceIn(40, maxY)
+                mascotParams.x = nx
+                mascotParams.y = ny
+                try { windowManager.updateViewLayout(mascotView, mascotParams) } catch (_: Exception) {}
+                step++
+                if (step <= totalSteps) {
+                    handler.postDelayed(this, 22L)
+                } else {
+                    moveAnimRunnable = null
+                }
+            }
+        }
+        moveAnimRunnable = runnable
+        handler.post(runnable)
+    }
+
     private fun initTts() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -254,7 +418,9 @@ class FloatingVerityService : Service() {
             val charging = bm.isCharging
             if (pct in 1..15 && !charging && !lowBatteryWarned) {
                 lowBatteryWarned = true
-                speak("Внимание! Осталось всего $pct% заряда! Пора подключить зарядку 🔋", 5000L)
+                if (autoTalkEnabled) {
+                    speak("Внимание! Осталось всего $pct% заряда! Пора подключить зарядку 🔋", 5000L)
+                }
             } else if (pct > 20 || charging) {
                 lowBatteryWarned = false
             }
@@ -373,9 +539,9 @@ class FloatingVerityService : Service() {
 
         val density = resources.displayMetrics.density
         val bg = GradientDrawable().apply {
-            setColor(Color.parseColor("#E6161922"))
-            cornerRadius = 32f
-            setStroke(2, Color.parseColor("#353B4B"))
+            setColor(Color.parseColor("#F2131722"))
+            cornerRadius = 22f * density
+            setStroke((1.5f * density).toInt().coerceAtLeast(2), Color.parseColor("#55FFD60A"))
         }
 
         val menu = LinearLayout(this).apply {
@@ -384,13 +550,12 @@ class FloatingVerityService : Service() {
             setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (12 * density).toInt())
         }
 
-        // Компактная шапка
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "Верити Ассистент"
+            text = "✨ Верити v2.6"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD60A"))
@@ -407,15 +572,14 @@ class FloatingVerityService : Service() {
         headerRow.addView(closeBtn)
         menu.addView(headerRow)
 
-        // Поле ввода для ИИ
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
         }
         val aiInput = EditText(this).apply {
-            hint = "Спроси..."
-            textSize = 12.5f
+            hint = "Спроси, «нарисуй дом», «ответь Ване...»"
+            textSize = 12f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#8A93A5"))
             background = GradientDrawable().apply {
@@ -465,7 +629,6 @@ class FloatingVerityService : Service() {
         inputRow.addView(sendBtn)
         menu.addView(inputRow)
 
-        // Компактная сетка кнопок 2x3
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row1.addView(makeChip(if (torchOn) "🔦 Вкл" else "🔦 Свет") { toggleFlashlight(); closeMenu() })
         row1.addView(makeChip("🔋 Статус") {
@@ -475,7 +638,10 @@ class FloatingVerityService : Service() {
         })
         row1.addView(makeChip(if (autoTalkEnabled) "💬 Болтает" else "💬 Тихо") {
             autoTalkEnabled = !autoTalkEnabled
-            speak(if (autoTalkEnabled) "Буду болтать!" else "Окей, молчу 🤐", 2600L)
+            getSharedPreferences("verity_prefs", MODE_PRIVATE).edit()
+                .putBoolean("auto_talk_enabled", autoTalkEnabled)
+                .apply()
+            speak(if (autoTalkEnabled) "Буду болтать!" else "Окей, теперь отвечаю только по делу 🤐", 2600L)
             closeMenu()
         })
         menu.addView(row1)
@@ -484,24 +650,51 @@ class FloatingVerityService : Service() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, (6 * density).toInt(), 0, 0)
         }
+        row2.addView(makeChip("♟️ Шахматы") {
+            startActivity(Intent(this, ChessActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            closeMenu()
+        })
+        val osuActive = VerityAccessibilityService.instance?.isOsuReacting == true
+        row2.addView(makeChip(if (osuActive) "🛑 Стоп osu!" else "🎮 Пройди osu!") {
+            closeMenu()
+            val acc = VerityAccessibilityService.instance
+            if (acc == null) {
+                speak("Включи Спец. возможности для реакции в osu!", 3500L)
+            } else if (acc.isOsuReacting) {
+                acc.stopOsuReactionLoop()
+                speak("Остановила реакцию osu!", 2500L)
+            } else {
+                acc.startOsuReactionLoop { msg -> handler.post { speak(msg, 3200L) } }
+            }
+        })
         row2.addView(makeChip("⚙️ Настр.") {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             closeMenu()
         })
-        row2.addView(makeChip("🌐 Поиск") {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            closeMenu()
-        })
-        row2.addView(makeChip("❌ Убрать", "#FF5C77") { stopSelf() })
         menu.addView(row2)
 
-        val menuW = (248 * density).toInt()
+        val row3 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (6 * density).toInt(), 0, 0)
+        }
+        row3.addView(makeChip("🎮 Игры", "#67E8F9") {
+            startActivity(Intent(this, GamesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            closeMenu()
+        })
+        row3.addView(makeChip("🌐 Перевод") {
+            closeMenu()
+            handleAiCommand("Переведи весь текст с текущего экрана на русский")
+        })
+        row3.addView(makeChip("❌ Убрать", "#FF5C77") { stopSelf() })
+        menu.addView(row3)
+
+        val menuW = (264 * density).toInt()
         val dm = resources.displayMetrics
         val px = mascotParams.x.coerceIn(12, (dm.widthPixels - menuW - 12).coerceAtLeast(12))
-        val py = if (mascotParams.y + mascotParams.height + 360 < dm.heightPixels) {
+        val py = if (mascotParams.y + mascotParams.height + 420 < dm.heightPixels) {
             mascotParams.y + mascotParams.height + 12
         } else {
-            (mascotParams.y - 360).coerceAtLeast(40)
+            (mascotParams.y - 420).coerceAtLeast(40)
         }
 
         val params = WindowManager.LayoutParams(
@@ -524,7 +717,7 @@ class FloatingVerityService : Service() {
         val density = resources.displayMetrics.density
         return Button(this).apply {
             text = label
-            textSize = 11.5f
+            textSize = 11f
             isAllCaps = false
             setTextColor(Color.parseColor(fgHex))
             background = GradientDrawable().apply {
@@ -581,27 +774,125 @@ class FloatingVerityService : Service() {
     }
 
     private fun handleAiCommand(query: String) {
+        val ql = query.lowercase(Locale.getDefault()).trim()
+        val acc = VerityAccessibilityService.instance
+
+        // Быстрый запуск реакции в osu! (и при "пройди", и при "играй в осу")
+        if (ql == "пройди" || ql.contains("пройди осу") || ql.contains("пройди osu") ||
+            ql.contains("играй в осу") || ql.contains("играй в osu")
+        ) {
+            if (acc == null) {
+                speak("Включи Спец. возможности для игры в osu!", 3500L)
+                return
+            }
+            val pkg = acc.getActivePackageName()
+            if (pkg.contains("osu", ignoreCase = true)) {
+                acc.startOsuReactionLoop { msg -> handler.post { speak(msg, 3200L) } }
+            } else {
+                openAppByName("osu")
+                speak("Открываю osu! и включаю реакцию 🎮", 3000L)
+                handler.postDelayed({
+                    acc.startOsuReactionLoop { msg -> handler.post { speak(msg, 3200L) } }
+                }, 1700L)
+            }
+            return
+        }
+
+        if (ql.contains("стоп") || ql.contains("хватит") || ql.contains("остановись")) {
+            var stopped = false
+            if (acc?.isOsuReacting == true) {
+                acc.stopOsuReactionLoop()
+                stopped = true
+            }
+            if (autoScrollRunnable != null) {
+                stopAutoScroll()
+        stopChatDialogue()
+                stopped = true
+            }
+            if (isChatDialogueActive) {
+                stopChatDialogue()
+                stopped = true
+            }
+            if (stopped) {
+                speak("Остановилась!", 2200L)
+                return
+            }
+        }
+
+        // Автономное общение в открытом чате (до 10 сообщений: ответить -> прочитать -> ответить...)
+        if (ql.contains("пообщайся") || ql.contains("поговори с ним") || ql.contains("поговори с ней") ||
+            ql.contains("попереписывайся") || ql.contains("поболтай с ним") || ql.contains("поболтай с ней")
+        ) {
+            if (acc == null) {
+                speak("Включи Спец. возможности чтобы я могла читать и отправлять сообщения!", 4000L)
+                return
+            }
+            startChatDialogueLoop(query, 10)
+            return
+        }
+
+        // Быстрый прямой ответ на сообщение: "ответь Ване всё норм" или "ответь ему привет"
+        val replyHimRegex = Regex("""^(?:ответь|напиши)\s+ему\s+(.+)$""", RegexOption.IGNORE_CASE)
+        val replyHimMatch = replyHimRegex.find(query.trim())
+        if (replyHimMatch != null && lastNotifSender.isNotBlank()) {
+            val msg = replyHimMatch.groupValues[1].trim().trim('"', '«', '»', '\'')
+            val ok = VerityNotificationListener.replyToSender(lastNotifSender, msg)
+            speak(if (ok) "Отправила ответ для $lastNotifSender: «$msg» ✅" else "Не удалось ответить — включи доступ к уведомлениям", 3500L)
+            return
+        }
+        val replyNamedRegex = Regex("""^(?:ответь|напиши)\s+([^\s,:]+)\s+(.+)$""", RegexOption.IGNORE_CASE)
+        val replyNamedMatch = replyNamedRegex.find(query.trim())
+        if (replyNamedMatch != null) {
+            val who = replyNamedMatch.groupValues[1].trim()
+            val whoLow = who.lowercase(Locale.getDefault())
+            val reserved = setOf("и", "в", "на", "тут", "сюда", "сейчас", "ему", "ей", "им", "чат", "вчат")
+            if (whoLow !in reserved) {
+                val msg = replyNamedMatch.groupValues[2].trim().trim('"', '«', '»', '\'')
+                if (VerityNotificationListener.replyToSender(who, msg)) {
+                    speak("Ответила $who: «$msg» ✅", 3500L)
+                    return
+                }
+            }
+        }
+
         speak("Думаю...", 2000L)
+        runAgentLoop(query, step = 0, history = mutableListOf())
+    }
+
+    private fun runAgentLoop(query: String, step: Int, history: MutableList<String>) {
+        if (step >= MAX_AGENT_STEPS) {
+            speak("Выполнила $MAX_AGENT_STEPS шагов! Если нужно ещё — скажи.", 4000L)
+            return
+        }
         val acc = VerityAccessibilityService.instance
         val telemetry = getDeviceTelemetry()
         val screenSummary = telemetry + "\n" + acc?.describeScreen().orEmpty()
 
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         val provider = prefs.getString("ai_provider", "Gemini") ?: "Gemini"
-        val model = prefs.getString("ai_model", "gemini-2.5-flash-lite") ?: "gemini-2.5-flash-lite"
+        val model = prefs.getString("ai_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
         val apiKey = prefs.getString("ai_key", "") ?: ""
         val sysPrompt = prefs.getString("ai_prompt", "Ты Верити — весёлый и умный экранный помощник.") ?: ""
+        val memoryText = prefs.getString("verity_memory", "") ?: ""
 
         val sendRequest: (String?) -> Unit = { screenshotB64 ->
             thread {
                 val res = try {
-                    AiClient.ask(provider, model, apiKey, query, sysPrompt, screenSummary, screenshotB64)
+                    AiClient.ask(provider, model, apiKey, query, sysPrompt, screenSummary, screenshotB64, history, memoryText)
                 } catch (e: Exception) {
-                    AiResult("Ошибка сети: ${e.message}")
+                    AiResult("Ошибка сети: ${e.message}", done = true)
                 }
                 handler.post {
-                    speak(res.replyText)
-                    executeAiActions(res.actions)
+                    if (res.replyText.isNotBlank()) {
+                        speak(res.replyText)
+                    }
+                    if (res.actions.length() > 0) {
+                        executeActionsSequentially(res.actions, 0, history) {
+                            if (!res.done && step + 1 < MAX_AGENT_STEPS) {
+                                handler.postDelayed({ runAgentLoop(query, step + 1, history) }, 650L)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -613,39 +904,266 @@ class FloatingVerityService : Service() {
         }
     }
 
-    private fun executeAiActions(actions: JSONArray) {
+    private fun executeActionsSequentially(
+        actions: JSONArray,
+        index: Int,
+        history: MutableList<String>,
+        onFinished: () -> Unit
+    ) {
+        if (index >= actions.length()) {
+            onFinished()
+            return
+        }
+        val act = actions.optJSONObject(index)
+        if (act == null) {
+            executeActionsSequentially(actions, index + 1, history, onFinished)
+            return
+        }
+        val delayAfter = executeSingleAction(act, history)
+        handler.postDelayed({
+            executeActionsSequentially(actions, index + 1, history, onFinished)
+        }, delayAfter)
+    }
+
+    private fun executeSingleAction(act: JSONObject, history: MutableList<String>): Long {
         val acc = VerityAccessibilityService.instance
-        for (i in 0 until actions.length()) {
-            val act = actions.optJSONObject(i) ?: continue
-            when (act.optString("type")) {
-                "open_app" -> openAppByName(act.optString("name"))
-                "flashlight" -> {
-                    val wantOn = act.optBoolean("on", !torchOn)
-                    if (wantOn != torchOn) toggleFlashlight()
-                }
-                "tap" -> {
-                    val target = act.optString("target")
-                    val tx = act.optInt("x", 0)
-                    val ty = act.optInt("y", 0)
-                    acc?.tapTarget(target, tx, ty)
-                }
-                "type" -> {
-                    val txt = act.optString("text")
-                    if (txt.isNotEmpty()) acc?.typeText(txt)
-                }
-                "draw" -> {
-                    val shape = act.optString("shape", "smiley")
-                    val ptsArr = act.optJSONArray("points")
-                    val pts = if (ptsArr != null) {
-                        (0 until ptsArr.length()).mapNotNull { idx ->
-                            val p = ptsArr.optJSONArray(idx)
-                            if (p != null && p.length() >= 2) Pair(p.optDouble(0).toFloat(), p.optDouble(1).toFloat()) else null
+        val type = act.optString("type")
+        history.add("$type: ${act.toString().take(90)}")
+        return when (type) {
+            "open_app" -> {
+                openAppByName(act.optString("name"))
+                1100L
+            }
+            "flashlight" -> {
+                val wantOn = act.optBoolean("on", !torchOn)
+                if (wantOn != torchOn) toggleFlashlight()
+                300L
+            }
+            "tap" -> {
+                val target = act.optString("target")
+                val tx = act.optInt("x", 0)
+                val ty = act.optInt("y", 0)
+                val norm = act.optBoolean("norm", tx in 1..1000 && ty in 1..1000)
+                acc?.tapTarget(target, tx, ty, norm)
+                450L
+            }
+            "long_press" -> {
+                val target = act.optString("target")
+                val tx = act.optInt("x", 500)
+                val ty = act.optInt("y", 500)
+                val dur = act.optLong("duration_ms", 1500L)
+                val norm = act.optBoolean("norm", tx in 1..1000 && ty in 1..1000)
+                acc?.longPress(target, tx, ty, dur, norm)
+                dur.coerceIn(300L, 60000L) + 200L
+            }
+            "swipe" -> {
+                val x1 = act.optDouble("x1", 500.0).toFloat()
+                val y1 = act.optDouble("y1", 800.0).toFloat()
+                val x2 = act.optDouble("x2", 500.0).toFloat()
+                val y2 = act.optDouble("y2", 250.0).toFloat()
+                val dur = act.optLong("duration_ms", 350L)
+                val norm = act.optBoolean("norm", true)
+                acc?.swipe(x1, y1, x2, y2, dur, norm)
+                450L
+            }
+            "scroll" -> {
+                acc?.scrollDirection(act.optString("direction", "down"))
+                500L
+            }
+            "type" -> {
+                val txt = act.optString("text")
+                val submit = act.optBoolean("submit", false)
+                if (txt.isNotEmpty()) acc?.typeText(txt, submit)
+                if (submit) 800L else 450L
+            }
+            "press_enter" -> {
+                acc?.pressEnter()
+                650L
+            }
+            "global" -> {
+                acc?.performGlobal(act.optString("action", "back"))
+                450L
+            }
+            "wait" -> {
+                act.optLong("ms", 1200L).coerceIn(100L, 10000L)
+            }
+            "draw" -> {
+                val shape = act.optString("shape", "house")
+                val norm = act.optBoolean("norm", true)
+                val strokesJson = act.optJSONArray("strokes")
+                val strokesList: List<List<Pair<Float, Float>>>? = if (strokesJson != null) {
+                    (0 until strokesJson.length()).mapNotNull { sIdx ->
+                        val poly = strokesJson.optJSONArray(sIdx) ?: return@mapNotNull null
+                        (0 until poly.length()).mapNotNull { pIdx ->
+                            val pt = poly.optJSONArray(pIdx)
+                            if (pt != null && pt.length() >= 2) {
+                                Pair(pt.optDouble(0).toFloat(), pt.optDouble(1).toFloat())
+                            } else null
                         }
+                    }
+                } else {
+                    val ptsArr = act.optJSONArray("points")
+                    if (ptsArr != null) {
+                        val single = (0 until ptsArr.length()).mapNotNull { idx ->
+                            val p = ptsArr.optJSONArray(idx)
+                            if (p != null && p.length() >= 2) {
+                                Pair(p.optDouble(0).toFloat(), p.optDouble(1).toFloat())
+                            } else null
+                        }
+                        listOf(single)
                     } else null
-                    acc?.drawShape(shape, pts)
                 }
+                acc?.drawShape(shape, strokesList, norm)
+                2600L
+            }
+            "osu" -> {
+                val mode = act.optString("mode", "react")
+                when (mode) {
+                    "stop" -> {
+                        acc?.stopOsuReactionLoop()
+                        speak("Остановила реакцию osu!", 2400L)
+                    }
+                    "spin" -> {
+                        acc?.osuSpin(act.optLong("duration_ms", 1400L))
+                    }
+                    else -> {
+                        val seq = act.optJSONArray("sequence")
+                        if (seq != null && seq.length() > 0) {
+                            acc?.osuPlaySequence(seq)
+                        } else {
+                            acc?.startOsuReactionLoop { msg -> handler.post { speak(msg, 3000L) } }
+                        }
+                    }
+                }
+                600L
+            }
+            "reply_notif" -> {
+                val sender = act.optString("sender").ifBlank { lastNotifSender }
+                val text = act.optString("text")
+                val ok = VerityNotificationListener.replyToSender(sender, text)
+                if (!ok) {
+                    speak("Не нашла чат для ответа «$sender». Проверь доступ к уведомлениям.", 3500L)
+                }
+                400L
+            }
+            "chat_dialogue" -> {
+                val turns = act.optInt("max_turns", 10).coerceIn(1, 10)
+                val topic = act.optString("topic", "")
+                handler.post { startChatDialogueLoop(topic, turns) }
+                400L
+            }
+            "translate_screen" -> {
+                handler.post {
+                    runAgentLoop("Переведи весь текст с текущего экрана на русский язык, кратко и понятно.", MAX_AGENT_STEPS - 1, mutableListOf())
+                }
+                400L
+            }
+            "auto_scroll" -> {
+                val intervalSec = act.optInt("interval_sec", 0)
+                if (intervalSec > 0) {
+                    startAutoScroll(intervalSec.coerceIn(2, 60) * 1000L)
+                } else {
+                    stopAutoScroll()
+                }
+                300L
+            }
+            "remember" -> {
+                val fact = act.optString("fact").trim()
+                if (fact.isNotEmpty()) {
+                    val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+                    val cur = prefs.getString("verity_memory", "") ?: ""
+                    if (!cur.contains(fact, ignoreCase = true)) {
+                        val updated = if (cur.isBlank()) "• $fact" else "$cur\n• $fact"
+                        prefs.edit().putString("verity_memory", updated.takeLast(2000)).apply()
+                    }
+                }
+                250L
+            }
+            "volume" -> {
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                when (act.optString("dir", "up")) {
+                    "up" -> am.adjustVolume(AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                    "down" -> am.adjustVolume(AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                    "mute" -> am.adjustVolume(AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+                }
+                300L
+            }
+            "media" -> {
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val code = when (act.optString("cmd", "play_pause")) {
+                    "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                    "prev" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                }
+                am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                300L
+            }
+            "self" -> {
+                val dm = resources.displayMetrics
+                when (act.optString("cmd")) {
+                    "move_to", "move" -> {
+                        val corner = act.optString("corner", "")
+                        val (tx, ty) = when (corner) {
+                            "top_left" -> Pair(24, 90)
+                            "top_right" -> Pair(dm.widthPixels - mascotParams.width - 24, 90)
+                            "bottom_left" -> Pair(24, dm.heightPixels - mascotParams.height - 120)
+                            "bottom_right" -> Pair(dm.widthPixels - mascotParams.width - 24, dm.heightPixels - mascotParams.height - 120)
+                            "center" -> Pair((dm.widthPixels - mascotParams.width) / 2, (dm.heightPixels - mascotParams.height) / 2)
+                            else -> {
+                                val nx = act.optDouble("x", 650.0)
+                                val ny = act.optDouble("y", 300.0)
+                                val norm = act.optBoolean("norm", true)
+                                val px = if (norm) (nx / 1000.0 * dm.widthPixels).toInt() else nx.toInt()
+                                val py = if (norm) (ny / 1000.0 * dm.heightPixels).toInt() else ny.toInt()
+                                Pair(px, py)
+                            }
+                        }
+                        animateMascotTo(tx, ty)
+                    }
+                    "orbit" -> {
+                        val target = act.optString("target")
+                        val loops = act.optInt("loops", 2).coerceIn(1, 5)
+                        val center = acc?.findNodeCenter(target)
+                        if (center != null) {
+                            orbitMascotAround(center.first, center.second, loops)
+                        } else {
+                            speak("Не нашла «$target» на экране, чтобы покружиться", 3000L)
+                        }
+                    }
+                    "bounce" -> startPhysicsDrop(8f, -26f)
+                    "hide" -> stopSelf()
+                    "autotalk_on" -> {
+                        autoTalkEnabled = true
+                        getSharedPreferences("verity_prefs", MODE_PRIVATE).edit().putBoolean("auto_talk_enabled", true).apply()
+                    }
+                    "autotalk_off" -> {
+                        autoTalkEnabled = false
+                        getSharedPreferences("verity_prefs", MODE_PRIVATE).edit().putBoolean("auto_talk_enabled", false).apply()
+                    }
+                    "chess" -> startActivity(Intent(this, ChessActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                450L
+            }
+            else -> 200L
+        }
+    }
+
+    private fun startAutoScroll(intervalMs: Long) {
+        stopAutoScroll()
+        val runnable = object : Runnable {
+            override fun run() {
+                VerityAccessibilityService.instance?.scrollDirection("down")
+                handler.postDelayed(this, intervalMs)
             }
         }
+        autoScrollRunnable = runnable
+        handler.postDelayed(runnable, intervalMs)
+    }
+
+    private fun stopAutoScroll() {
+        autoScrollRunnable?.let { handler.removeCallbacks(it) }
+        autoScrollRunnable = null
     }
 
     private fun openAppByName(name: String) {
@@ -683,18 +1201,166 @@ class FloatingVerityService : Service() {
             val channel = NotificationChannel(channelId, "Верити на экране", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
+        val voiceIntent = Intent(this, FloatingVerityService::class.java).apply {
+            action = ACTION_ASK_VOICE
+        }
+        val voicePending = PendingIntent.getService(
+            this,
+            42,
+            voiceIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("Верити Ассистент активен")
-            .setContentText("Нажмите на смайлик на экране, чтобы открыть меню или чат с ИИ")
+            .setContentTitle("Верити Ассистент v2.4 активен")
+            .setContentText("Нажмите на смайлик или кнопку «Спросить»")
             .setSmallIcon(R.drawable.verity_mascot)
+            .addAction(0, "🎙️ Спросить", voicePending)
             .build()
         startForeground(1, notification)
     }
 
+    private fun stopChatDialogue() {
+        isChatDialogueActive = false
+        chatDialogueSessionId++
+    }
+
+    private fun startChatDialogueLoop(topic: String, maxMessages: Int = 10) {
+        val acc = VerityAccessibilityService.instance
+        if (acc == null) {
+            speak("Включи Спец. возможности для общения в чате!", 3500L)
+            return
+        }
+        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val apiKey = prefs.getString("ai_key", "") ?: ""
+        if (apiKey.isBlank()) {
+            speak("Укажите API-ключ ИИ в настройках Верити!", 3500L)
+            return
+        }
+        isChatDialogueActive = true
+        chatDialogueSessionId++
+        val sessionId = chatDialogueSessionId
+        speak("Начинаю общение (до $maxMessages сообщений)! Скажи «стоп» чтобы остановить 💬", 3200L)
+        runChatDialogueTurn(sessionId, topic, 0, maxMessages.coerceIn(1, 10), mutableListOf())
+    }
+
+    private fun runChatDialogueTurn(
+        sessionId: Int,
+        topic: String,
+        sentCount: Int,
+        maxMessages: Int,
+        history: MutableList<String>
+    ) {
+        if (!isChatDialogueActive || sessionId != chatDialogueSessionId) return
+        if (sentCount >= maxMessages) {
+            isChatDialogueActive = false
+            speak("Готово! Отправила $sentCount сообщений в чат 😊", 4000L)
+            return
+        }
+        val acc = VerityAccessibilityService.instance ?: run {
+            isChatDialogueActive = false
+            return
+        }
+        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val provider = prefs.getString("ai_provider", "Gemini") ?: "Gemini"
+        val model = prefs.getString("ai_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
+        val apiKey = prefs.getString("ai_key", "") ?: ""
+        val sysPrompt = prefs.getString("ai_prompt", "Ты Верити — весёлый и умный экранный помощник.") ?: ""
+        val memoryText = prefs.getString("verity_memory", "") ?: ""
+
+        val screenText = acc.readChatContextText().ifBlank { acc.describeScreen() }
+        val sendTurn: (String?) -> Unit = { b64 ->
+            thread {
+                val reply = try {
+                    AiClient.askChatDialogueReply(
+                        provider, model, apiKey, topic, screenText, b64,
+                        history, sentCount + 1, maxMessages, sysPrompt, memoryText
+                    )
+                } catch (_: Exception) { "" }
+
+                handler.post {
+                    if (!isChatDialogueActive || sessionId != chatDialogueSessionId) return@post
+                    if (reply.isBlank() || reply.contains("STOP_CHAT", ignoreCase = true) || reply.startsWith("Ошибка ИИ")) {
+                        isChatDialogueActive = false
+                        speak(if (reply.startsWith("Ошибка ИИ")) reply else "Диалог завершён! Отправлено: $sentCount 💬", 3500L)
+                        return@post
+                    }
+                    val typed = acc.typeText(reply, submit = true)
+                    if (!typed) {
+                        isChatDialogueActive = false
+                        speak("Не нашла поле ввода в этом чате 😕", 3500L)
+                        return@post
+                    }
+                    val nextCount = sentCount + 1
+                    history.add(reply)
+                    speak("💬 $nextCount/$maxMessages: ${reply.take(45)}", 2400L)
+                    if (nextCount >= maxMessages) {
+                        handler.postDelayed({
+                            if (isChatDialogueActive && sessionId == chatDialogueSessionId) {
+                                isChatDialogueActive = false
+                                speak("Пообщалась! Отправила $nextCount сообщений 😊", 4000L)
+                            }
+                        }, 1500L)
+                    } else {
+                        handler.postDelayed({
+                            if (!isChatDialogueActive || sessionId != chatDialogueSessionId) return@postDelayed
+                            val baseline = acc.readChatContextText()
+                            waitForReplyAndContinue(sessionId, topic, nextCount, maxMessages, history, baseline, 0)
+                        }, 2600L)
+                    }
+                }
+            }
+        }
+
+        if (provider == "Gemini" || provider == "OpenRouter") {
+            acc.captureScreenshotBase64 { b64 -> sendTurn(b64) }
+        } else {
+            sendTurn(null)
+        }
+    }
+
+    private fun waitForReplyAndContinue(
+        sessionId: Int,
+        topic: String,
+        sentCount: Int,
+        maxMessages: Int,
+        history: MutableList<String>,
+        baseline: String,
+        attempt: Int
+    ) {
+        if (!isChatDialogueActive || sessionId != chatDialogueSessionId) return
+        val acc = VerityAccessibilityService.instance ?: run {
+            isChatDialogueActive = false
+            return
+        }
+        val current = acc.readChatContextText()
+        if (current != baseline && current.isNotBlank()) {
+            handler.postDelayed({
+                if (isChatDialogueActive && sessionId == chatDialogueSessionId) {
+                    runChatDialogueTurn(sessionId, topic, sentCount, maxMessages, history)
+                }
+            }, 2500L)
+            return
+        }
+        if (attempt >= 14) {
+            runChatDialogueTurn(sessionId, topic, sentCount, maxMessages, history)
+            return
+        }
+        handler.postDelayed({
+            waitForReplyAndContinue(sessionId, topic, sentCount, maxMessages, history, baseline, attempt + 1)
+        }, 2000L)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        isRunning = false
+        try { unregisterReceiver(notifReceiver) } catch (_: Exception) {}
+        stopAutoScroll()
+        stopMoveAnim()
+        stopPhysics()
+        VerityAccessibilityService.instance?.stopOsuReactionLoop()
         tts?.stop()
         tts?.shutdown()
+        speechRecognizer?.destroy()
         handler.removeCallbacksAndMessages(null)
         if (torchOn) {
             try {
