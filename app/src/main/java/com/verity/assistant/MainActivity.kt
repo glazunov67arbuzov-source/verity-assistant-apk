@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +20,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -31,6 +33,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pillCamera: TextView
     private lateinit var pillAcc: TextView
     private lateinit var pillNotif: TextView
+    private lateinit var moodBadge: TextView
+    private lateinit var moodHint: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,7 +90,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
         }
         val subtitle = TextView(this).apply {
-            text = "v3.1  •  Умный ИИ на вашем экране"
+            text = "v4.0  •  Эмоции, Виджеты, Сценарии"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD60A"))
@@ -111,9 +115,32 @@ class MainActivity : AppCompatActivity() {
         pillsRow.addView(pillAcc)
         pillsRow.addView(pillNotif)
 
+        val curMood = MoodManager.getMood(this)
+        moodBadge = TextView(this).apply {
+            text = "Настроение: ${MoodManager.getLabel(curMood)}"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(MoodManager.getColorHex(curMood)))
+            background = roundRect("#10141F", 99f, "#334155", 1f)
+            setPadding((12 * d).toInt(), (5 * d).toInt(), (12 * d).toInt(), (5 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (4 * d).toInt()
+            }
+        }
+        moodHint = TextView(this).apply {
+            text = MoodManager.getHint(curMood)
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (12 * d).toInt()
+            }
+        }
         heroCard.addView(avatarWrap)
         heroCard.addView(title)
         heroCard.addView(subtitle)
+        heroCard.addView(moodBadge)
+        heroCard.addView(moodHint)
         heroCard.addView(pillsRow)
         container.addView(heroCard)
 
@@ -169,6 +196,22 @@ class MainActivity : AppCompatActivity() {
         gamesCard.addView(gRow1)
         gamesCard.addView(gRow2)
         container.addView(gamesCard)
+
+        // ==================== ИНСТРУМЕНТЫ ====================
+        val toolsCard = makeSectionCard("⚡  Конспекты и Виджеты")
+        val tRow1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        tRow1.addView(makeGridTile("📝", "Конспекты", "Заметки с экрана", "#20283B", "#A7F3D0") {
+            openNotesDialog()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).rightMargin = (8 * d).toInt() })
+        tRow1.addView(makeGridTile("📱", "Виджеты", "3 размера Duolingo", "#20283B", "#FDE68A") {
+            openWidgetInfoDialog()
+        })
+        toolsCard.addView(tRow1)
+        container.addView(toolsCard)
+
 
         // ==================== НАСТРОЙКИ ПОВЕДЕНИЯ ====================
         val settingsCard = makeSectionCard("⚙️  Поведение и Вид")
@@ -274,6 +317,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshMoodUi()
         refreshPermissionStatus()
     }
 
@@ -432,7 +476,7 @@ class MainActivity : AppCompatActivity() {
     private fun openMemoryDialog() {
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         val input = EditText(this).apply {
-            hint = "Например: Люблю играть в osu!, зовут Артём"
+            hint = "Например: Люблю играть в шахматы, зовут Артём"
             minLines = 5
             gravity = Gravity.TOP or Gravity.START
             setText(prefs.getString("verity_memory", ""))
@@ -526,7 +570,13 @@ class MainActivity : AppCompatActivity() {
         box.addView(TextView(this).apply { text = "Название модели (можно вписать свою):"; setPadding(0, 12, 0, 0) })
         box.addView(modelInput)
         box.addView(TextView(this).apply { text = "API-ключ:"; setPadding(0, 12, 0, 0) })
+        val tutorialBtn = Button(this).apply {
+            text = "📖 Где взять API-ключ? (Тутор для 4 ИИ)"
+            isAllCaps = false
+            setOnClickListener { openApiTutorialDialog() }
+        }
         box.addView(keyInput)
+        box.addView(tutorialBtn)
         box.addView(TextView(this).apply { text = "Промт (личность Верити):"; setPadding(0, 12, 0, 0) })
         box.addView(promptInput)
         box.addView(ttsSwitch)
@@ -651,4 +701,78 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    private fun refreshMoodUi() {
+        val mood = MoodManager.getMood(this)
+        mascotPreview.setImageResource(MoodManager.getIdleDrawable(mood))
+        moodBadge.text = "Настроение: ${MoodManager.getLabel(mood)}"
+        moodBadge.setTextColor(Color.parseColor(MoodManager.getColorHex(mood)))
+        moodHint.text = MoodManager.getHint(mood)
+        VerityWidgetHelper.updateAllWidgets(this)
+    }
+
+    private fun openNotesDialog() {
+        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val arr = try { JSONArray(prefs.getString("verity_notes", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+        if (arr.length() == 0) {
+            AlertDialog.Builder(this)
+                .setTitle("📝 Конспекты экрана")
+                .setMessage("Пока нет сохранённых конспектов. Открой любое окно, нажми на Верити -> «📝 Конспект», и он сохранится сюда!")
+                .setPositiveButton("Понятно", null)
+                .show()
+            return
+        }
+        val sb = StringBuilder()
+        for (i in arr.length() - 1 downTo 0) {
+            val obj = arr.optJSONObject(i) ?: continue
+            sb.append("📌 ").append(obj.optString("title", "Конспект"))
+                .append(" (").append(obj.optString("time", "")).append(")\n")
+                .append(obj.optString("body", "")).append("\n\n")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("📝 Конспекты экрана (${arr.length()})")
+            .setMessage(sb.toString().trim())
+            .setPositiveButton("Закрыть", null)
+            .setNeutralButton("Очистить все") { _, _ ->
+                prefs.edit().putString("verity_notes", "[]").apply()
+                Toast.makeText(this, "Конспекты очищены", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun openWidgetInfoDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("📱 Виджеты Верити (3 размера)")
+            .setMessage(
+                "Удерживай пустое место на рабочем столе -> «Виджеты» -> найди «Верити Ассистент».\n\n" +
+                "Доступны 3 размера в стиле Duolingo (чёрный фон, Верити сверху, фраза по времени суток снизу):\n" +
+                "• Верити (Квадрат 2×2)\n" +
+                "• Верити (Средний Duolingo 3×2)\n" +
+                "• Верити (Большой 4×3 с настроением)\n\n" +
+                "Нажатие на виджет сразу открывает приложение!"
+            )
+            .setPositiveButton("Ок", null)
+            .show()
+    }
+
+    private fun openApiTutorialDialog() {
+        val text =
+            "1️⃣ Gemini (Google AI Studio — бесплатно):\n" +
+            "• Сайт: https://aistudio.google.com/apikey\n" +
+            "• Войди через Google -> нажми «Create API key» -> скопируй ключ (AIza...).\n\n" +
+            "2️⃣ OpenRouter (есть бесплатные модели :free):\n" +
+            "• Сайт: https://openrouter.ai/keys\n" +
+            "• Войди -> «Create Key» -> скопируй ключ (sk-or-...).\n\n" +
+            "3️⃣ NVIDIA NIM (быстрые бесплатные лимиты):\n" +
+            "• Сайт: https://build.nvidia.com/explore/discover\n" +
+            "• Выбери модель (например Llama 3.1) -> «Get API Key» -> скопируй (nvapi-...).\n\n" +
+            "4️⃣ Groq (сверхбыстрый ИИ, бесплатно):\n" +
+            "• Сайт: https://console.groq.com/keys\n" +
+            "• Войди -> «Create API Key» -> скопируй (gsk_...)."
+        AlertDialog.Builder(this)
+            .setTitle("📖 Где взять API-ключ?")
+            .setMessage(text)
+            .setPositiveButton("Понятно", null)
+            .show()
+    }
+
 }
