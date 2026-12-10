@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Верити Ассистент</string>
     <string name="accessibility_desc">Позволяет Верити видеть экран, нажимать кнопки, рисовать и вводить текст по вашей команде.</string>
+    <string name="widget_small_name">Верити (Квадрат 2×2)</string>
+    <string name="widget_medium_name">Верити (Средний Duolingo)</string>
+    <string name="widget_large_name">Верити (Большой 4×3)</string>
 </resources>
