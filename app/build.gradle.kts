@@ -11,8 +11,8 @@ android {
         applicationId = "com.verity.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.6"
+        versionCode = 9
+        versionName = "2.9"
     }
 
     buildTypes {
