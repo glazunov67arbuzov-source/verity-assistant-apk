@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,90 +26,188 @@ import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var statusText: TextView
     private lateinit var mascotPreview: ImageView
+    private lateinit var pillOverlay: TextView
+    private lateinit var pillCamera: TextView
+    private lateinit var pillAcc: TextView
+    private lateinit var pillNotif: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val d = resources.displayMetrics.density
 
         val root = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#12141A"))
+            setBackgroundColor(Color.parseColor("#0E1118"))
         }
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(44, 56, 44, 56)
+            setPadding((16 * d).toInt(), (20 * d).toInt(), (16 * d).toInt(), (28 * d).toInt())
+        }
+
+        // ==================== HERO HEADER CARD ====================
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#1B2233"), Color.parseColor("#131722"))
+            ).apply {
+                cornerRadius = 26f * d
+                setStroke((1.2f * d).toInt().coerceAtLeast(1), Color.parseColor("#44FFD60A"))
+            }
+            setPadding((18 * d).toInt(), (20 * d).toInt(), (18 * d).toInt(), (18 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (14 * d).toInt()
+            }
         }
 
         val currentSizeDp = prefs.getInt("mascot_size_dp", 68)
+        val avatarWrap = FrameLayout(this).apply {
+            background = roundRect("#10141F", 99f, "#66FFD60A", 1.5f)
+            setPadding((12 * d).toInt(), (12 * d).toInt(), (12 * d).toInt(), (12 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (10 * d).toInt()
+            }
+        }
         mascotPreview = ImageView(this).apply {
             setImageResource(R.drawable.verity_mascot)
-            val px = (currentSizeDp * resources.displayMetrics.density).toInt()
-            layoutParams = LinearLayout.LayoutParams(px, px).apply { bottomMargin = 16 }
+            val px = (currentSizeDp * d).toInt()
+            layoutParams = FrameLayout.LayoutParams(px, px)
         }
+        avatarWrap.addView(mascotPreview)
 
         val title = TextView(this).apply {
             text = "Верити Ассистент"
-            textSize = 24f
+            textSize = 22f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
         }
-
-        statusText = TextView(this).apply {
-            textSize = 13f
+        val subtitle = TextView(this).apply {
+            text = "v2.6  •  Умный ИИ на вашем экране"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD60A"))
-            gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 20)
+            background = roundRect("#26FFD60A", 99f)
+            setPadding((12 * d).toInt(), (4 * d).toInt(), (12 * d).toInt(), (4 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (6 * d).toInt()
+                bottomMargin = (14 * d).toInt()
+            }
         }
 
-        // Настройка размера
+        val pillsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        pillOverlay = makeStatusPill("Окно") { openPermissionsFlow() }
+        pillCamera = makeStatusPill("Камера") { openPermissionsFlow() }
+        pillAcc = makeStatusPill("Экран") { openPermissionsFlow() }
+        pillNotif = makeStatusPill("Чаты") { openPermissionsFlow() }
+        pillsRow.addView(pillOverlay)
+        pillsRow.addView(pillCamera)
+        pillsRow.addView(pillAcc)
+        pillsRow.addView(pillNotif)
+
+        heroCard.addView(avatarWrap)
+        heroCard.addView(title)
+        heroCard.addView(subtitle)
+        heroCard.addView(pillsRow)
+        container.addView(heroCard)
+
+        // ==================== ГЛАВНЫЕ КНОПКИ ====================
+        val primaryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (14 * d).toInt()
+            }
+        }
+        val btnAddOverlay = makeRoundedButton("✨  На экран", "#FFD60A", "#12141A", null) { startVerityOverlay() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply {
+                rightMargin = (8 * d).toInt()
+            }
+        }
+        val btnPermissions = makeRoundedButton("🔐  Доступы", "#202738", "#FFFFFF", "#334155") { openPermissionsFlow() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        primaryRow.addView(btnAddOverlay)
+        primaryRow.addView(btnPermissions)
+        container.addView(primaryRow)
+
+        // ==================== ИГРЫ С ВЕРИТИ (4 ИГРЫ) ====================
+        val gamesCard = makeSectionCard("🎮  Игры с Верити")
+        val gRow1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (8 * d).toInt()
+            }
+        }
+        gRow1.addView(makeGridTile("♟️", "Шахматы", "Авто или ИИ", "#20283B", "#FFD60A") {
+            startActivity(Intent(this, ChessActivity::class.java))
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).rightMargin = (8 * d).toInt()
+        })
+        gRow1.addView(makeGridTile("⭕", "Крестики", "Против Верити", "#20283B", "#67E8F9") {
+            startActivity(Intent(this, GamesActivity::class.java).putExtra("game_tab", 0))
+        })
+
+        val gRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        gRow2.addView(makeGridTile("✊", "К-Н-Б", "Быстрый раунд", "#20283B", "#F9A8D4") {
+            startActivity(Intent(this, GamesActivity::class.java).putExtra("game_tab", 1))
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).rightMargin = (8 * d).toInt()
+        })
+        gRow2.addView(makeGridTile("⚡", "Поймай", "Реакция 20с", "#20283B", "#6EE7B7") {
+            startActivity(Intent(this, GamesActivity::class.java).putExtra("game_tab", 2))
+        })
+
+        gamesCard.addView(gRow1)
+        gamesCard.addView(gRow2)
+        container.addView(gamesCard)
+
+        // ==================== НАСТРОЙКИ ПОВЕДЕНИЯ ====================
+        val settingsCard = makeSectionCard("⚙️  Поведение и Вид")
+
         val sizeLabel = TextView(this).apply {
             text = "Размер Верити на экране: ${currentSizeDp}dp"
             textSize = 13f
             setTextColor(Color.parseColor("#CBD5E1"))
-            gravity = Gravity.START
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val sizeSeek = SeekBar(this).apply {
-            max = 80 // 40..120 dp
+            max = 80
             progress = (currentSizeDp - 40).coerceIn(0, 80)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = 20
+                bottomMargin = (10 * d).toInt()
             }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                     val dp = progress + 40
                     sizeLabel.text = "Размер Верити на экране: ${dp}dp"
                     prefs.edit().putInt("mascot_size_dp", dp).apply()
-                    val px = (dp * resources.displayMetrics.density).toInt()
-                    mascotPreview.layoutParams = LinearLayout.LayoutParams(px, px).apply { bottomMargin = 16 }
+                    val px = (dp * d).toInt()
+                    mascotPreview.layoutParams = FrameLayout.LayoutParams(px, px)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         }
 
-        // Кнопки управления
-        val btnPermissions = makeButton("🔐  Дать разрешения", "#2A3142", "#FFFFFF") { openPermissionsFlow() }
-        val btnAddOverlay = makeButton("✨  Добавить Верити на экран", "#FFD60A", "#12141A") { startVerityOverlay() }
-        val btnAiSettings = makeButton("🧠  Настроить ИИ и Промт", "#1E222D", "#FFD60A") { openAiSettingsDialog() }
-        val btnDeveloper = makeButton("🛠️  Для разработчика", "#1E222D", "#9AA3B2") { openDeveloperPasswordDialog() }
-
         val currentBubbleSec = prefs.getInt("bubble_duration_sec", 8)
         val bubbleLabel = TextView(this).apply {
             text = "Показывать сообщения: ${currentBubbleSec} сек"
             textSize = 13f
             setTextColor(Color.parseColor("#CBD5E1"))
-            gravity = Gravity.START
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val bubbleSeek = SeekBar(this).apply {
-            max = 17 // 3..20 sec
+            max = 17
             progress = (currentBubbleSec - 3).coerceIn(0, 17)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = 20
+                bottomMargin = (10 * d).toInt()
             }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -121,17 +220,47 @@ class MainActivity : AppCompatActivity() {
             })
         }
 
-        container.addView(mascotPreview)
-        container.addView(title)
-        container.addView(statusText)
-        container.addView(sizeLabel)
-        container.addView(sizeSeek)
-        container.addView(bubbleLabel)
-        container.addView(bubbleSeek)
-        container.addView(btnPermissions)
-        container.addView(btnAddOverlay)
-        container.addView(btnAiSettings)
-        container.addView(btnDeveloper)
+        val notifyServiceUpdate = {
+            if (FloatingVerityService.isRunning) {
+                val svcIntent = Intent(this@MainActivity, FloatingVerityService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(svcIntent)
+                } else {
+                    startService(svcIntent)
+                }
+            }
+        }
+
+        val autoTalkSwitch = makeToggleRow("💬 Авто-сообщения (болтает сама)", prefs.getBoolean("auto_talk_enabled", true)) { isChecked ->
+            prefs.edit().putBoolean("auto_talk_enabled", isChecked).apply()
+            notifyServiceUpdate()
+        }
+        val screenReactSwitch = makeToggleRow("👀 ИИ комментирует экран (TikTok, игры)", prefs.getBoolean("screen_react_enabled", true)) { isChecked ->
+            prefs.edit().putBoolean("screen_react_enabled", isChecked).apply()
+            notifyServiceUpdate()
+        }
+        val notifReadSwitch = makeToggleRow("📩 Читать чаты вслух (без каналов)", prefs.getBoolean("notif_read_enabled", true)) { isChecked ->
+            prefs.edit().putBoolean("notif_read_enabled", isChecked).apply()
+            notifyServiceUpdate()
+        }
+
+        settingsCard.addView(sizeLabel)
+        settingsCard.addView(sizeSeek)
+        settingsCard.addView(bubbleLabel)
+        settingsCard.addView(bubbleSeek)
+        settingsCard.addView(autoTalkSwitch)
+        settingsCard.addView(screenReactSwitch)
+        settingsCard.addView(notifReadSwitch)
+        container.addView(settingsCard)
+
+        // ==================== ИИ, ПАМЯТЬ И РАЗРАБОТКА ====================
+        val toolsCard = makeSectionCard("🧠  ИИ, Память и Сборка")
+        toolsCard.addView(makeRoundedButton("🧠  Настроить ИИ, Модели и Голос", "#202636", "#FFD60A", "#33FFD60A") { openAiSettingsDialog() })
+        toolsCard.addView(makeRoundedButton("🧩  Память и Привычки", "#202636", "#9CE3FF", "#3367E8F9") { openMemoryDialog() })
+        toolsCard.addView(makeRoundedButton("🛠️  Для разработчика (APK)", "#1B202E", "#9AA3B2", "#2D3548") { openDeveloperPasswordDialog() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = 0
+        })
+        container.addView(toolsCard)
 
         root.addView(container)
         setContentView(root)
@@ -147,24 +276,120 @@ class MainActivity : AppCompatActivity() {
         val overlayOk = Settings.canDrawOverlays(this)
         val cameraOk = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val accOk = VerityAccessibilityService.instance != null
-        statusText.text = "Окно: ${if (overlayOk) "✅" else "❌"}  •  Камера: ${if (cameraOk) "✅" else "❌"}  •  Управление экраном: ${if (accOk) "✅" else "❌"}"
+        val notifOk = VerityNotificationListener.instance != null
+
+        fun updatePill(tv: TextView, label: String, ok: Boolean) {
+            tv.text = "${if (ok) "●" else "○"} $label"
+            tv.setTextColor(Color.parseColor(if (ok) "#34D399" else "#FB7185"))
+            tv.background = roundRect(if (ok) "#1E34D399" else "#1EFB7185", 99f, if (ok) "#5534D399" else "#44FB7185", 1f)
+        }
+        updatePill(pillOverlay, "Окно", overlayOk)
+        updatePill(pillCamera, "Камера", cameraOk)
+        updatePill(pillAcc, "Экран", accOk)
+        updatePill(pillNotif, "Чаты", notifOk)
     }
 
-    private fun makeButton(label: String, bgHex: String, fgHex: String, onClick: () -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            textSize = 15f
+    private fun makeStatusPill(label: String, onClick: () -> Unit): TextView {
+        val d = resources.displayMetrics.density
+        return TextView(this).apply {
+            text = "○ $label"
+            textSize = 11f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor(fgHex))
-            setBackgroundColor(Color.parseColor(bgHex))
-            setPadding(28, 30, 28, 30)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = 14
+            gravity = Gravity.CENTER
+            setPadding((6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins((3 * d).toInt(), 0, (3 * d).toInt(), 0)
             }
             setOnClickListener { onClick() }
+        }
+    }
+
+    private fun makeSectionCard(header: String): LinearLayout {
+        val d = resources.displayMetrics.density
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundRect("#161A25", 22f, "#272E42", 1f)
+            setPadding((16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt(), (14 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (14 * d).toInt()
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = header
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(0, 0, 0, (12 * d).toInt())
+            })
+        }
+    }
+
+    private fun makeGridTile(icon: String, title: String, sub: String, bgHex: String, accentHex: String, onClick: () -> Unit): LinearLayout {
+        val d = resources.displayMetrics.density
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundRect(bgHex, 16f, "#334155", 1f)
+            setPadding((12 * d).toInt(), (12 * d).toInt(), (12 * d).toInt(), (12 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+
+            addView(TextView(this@MainActivity).apply {
+                text = "$icon  $title"
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(accentHex))
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = sub
+                textSize = 11f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, (3 * d).toInt(), 0, 0)
+            })
+        }
+    }
+
+    private fun makeToggleRow(label: String, checked: Boolean, onChanged: (Boolean) -> Unit): CheckBox {
+        val d = resources.displayMetrics.density
+        return CheckBox(this).apply {
+            text = label
+            textSize = 13f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            isChecked = checked
+            setPadding((6 * d).toInt(), (6 * d).toInt(), 0, (6 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (4 * d).toInt()
+            }
+            setOnCheckedChangeListener { _, isChecked -> onChanged(isChecked) }
+        }
+    }
+
+    private fun makeRoundedButton(label: String, bgHex: String, fgHex: String, strokeHex: String?, onClick: () -> Unit): Button {
+        val d = resources.displayMetrics.density
+        return Button(this).apply {
+            text = label
+            textSize = 14f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(fgHex))
+            background = roundRect(bgHex, 16f, strokeHex, if (strokeHex != null) 1f else 0f)
+            setPadding((16 * d).toInt(), (13 * d).toInt(), (16 * d).toInt(), (13 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (10 * d).toInt()
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun roundRect(bgHex: String, radiusDp: Float, strokeHex: String? = null, strokeDp: Float = 0f): GradientDrawable {
+        val d = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(bgHex))
+            cornerRadius = radiusDp * d
+            if (strokeHex != null && strokeDp > 0f) {
+                setStroke((strokeDp * d).toInt().coerceAtLeast(1), Color.parseColor(strokeHex))
+            }
         }
     }
 
@@ -173,7 +398,8 @@ class MainActivity : AppCompatActivity() {
             "1. Поверх других окон (показывать Верити)",
             "2. Камера, Микрофон и Уведомления",
             "3. Спец. возможности (видеть экран, нажимать, рисовать, писать)",
-            "4. Все настройки приложения Верити"
+            "4. Доступ к уведомлениям (читать и отвечать в чатах)",
+            "5. Все настройки приложения Верити"
         )
         AlertDialog.Builder(this)
             .setTitle("Выдать настоящие разрешения")
@@ -188,12 +414,37 @@ class MainActivity : AppCompatActivity() {
                         ActivityCompat.requestPermissions(this, perms.toTypedArray(), 101)
                     }
                     2 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    3 -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    3 -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    4 -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                         data = Uri.parse("package:$packageName")
                     })
                 }
             }
             .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun openMemoryDialog() {
+        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val input = EditText(this).apply {
+            hint = "Например: Люблю играть в osu!, зовут Артём"
+            minLines = 5
+            gravity = Gravity.TOP or Gravity.START
+            setText(prefs.getString("verity_memory", ""))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Память и Привычки Верити")
+            .setMessage("Верити автоматически запоминает важные факты из ваших команд, или вы можете вписать их вручную:")
+            .setView(input)
+            .setPositiveButton("Сохранить") { _, _ ->
+                prefs.edit().putString("verity_memory", input.text.toString().trim()).apply()
+                Toast.makeText(this, "Память обновлена!", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Очистить") { _, _ ->
+                prefs.edit().putString("verity_memory", "").apply()
+                Toast.makeText(this, "Память очищена", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Отмена", null)
             .show()
     }
 
@@ -211,22 +462,30 @@ class MainActivity : AppCompatActivity() {
             setSelection(AiClient.PROVIDERS.indexOf(savedProv).coerceAtLeast(0))
         }
 
+        val savedModel = prefs.getString("ai_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
         val modelInput = EditText(this).apply {
-            hint = "Модель (например gemini-2.5-flash-lite)"
-            setText(prefs.getString("ai_model", "gemini-2.5-flash-lite"))
+            hint = "Модель (например gemini-3.5-flash-lite)"
+            setText(savedModel)
         }
 
         val presetSpinner = Spinner(this)
+        var initialBind = true
         providerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 val prov = AiClient.PROVIDERS[pos]
                 val models = AiClient.PRESET_MODELS[prov].orEmpty()
                 presetSpinner.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, models)
+                val idx = models.indexOf(modelInput.text.toString().trim())
+                if (idx >= 0) presetSpinner.setSelection(idx)
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         presetSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (initialBind) {
+                    initialBind = false
+                    return
+                }
                 val chosen = presetSpinner.selectedItem?.toString() ?: return
                 modelInput.setText(chosen)
             }
