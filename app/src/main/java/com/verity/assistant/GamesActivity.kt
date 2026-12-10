@@ -47,6 +47,7 @@ class GamesActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (MoodManager.cheerUpFromGame(this)) { Toast.makeText(this, "Верити рад поиграть с тобой! 😊", Toast.LENGTH_SHORT).show() }
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         catchBest = prefs.getInt("catch_best_score", 0)
         activeTab = intent.getIntExtra("game_tab", 0).coerceIn(0, 2)
