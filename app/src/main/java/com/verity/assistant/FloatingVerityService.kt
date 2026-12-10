@@ -573,7 +573,7 @@ class FloatingVerityService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "✨ Верити v2.9"
+            text = "✨ Верити v3.0"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD60A"))
