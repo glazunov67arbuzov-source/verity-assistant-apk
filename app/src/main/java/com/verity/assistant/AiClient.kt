@@ -10,7 +10,8 @@ import java.net.URL
 data class AiResult(
     val replyText: String,
     val actions: JSONArray = JSONArray(),
-    val done: Boolean = true
+    val done: Boolean = true,
+    val mood: String? = null
 )
 
 object AiClient {
@@ -46,11 +47,20 @@ object AiClient {
     private const val ACTION_PROTOCOL = """
 Ты — Верити, автономный экранный помощник на Android. Отвечай живо, точно и кратко (1-3 предложения).
 Если пользователь просит выполнить ОДНО или НЕСКОЛЬКО действий на телефоне, верни СТРОГО JSON без markdown-обёртки:
-{"say":"текст ответа или что делаешь сейчас","done":true,"actions":[{"type":"..."}]}
+{"say":"текст ответа или что делаешь сейчас","mood":"happy","done":true,"actions":[{"type":"..."}]}
 
 МНОГОШАГОВОСТЬ ("done", максимум 10 шагов):
 - Если задача требует увидеть новый экран после действий (например: открыть Chrome -> найти поиск -> ввести запрос -> нажать Enter -> прочитать погоду и ответить), поставь "done": false на промежуточных шагах! После выполнения твоих actions я пришлю новый скриншот и список элементов.
 - Когда цель полностью выполнена и ты готова дать финальный ответ пользователю, поставь "done": true.
+
+
+ЭМОЦИИ ("mood": "happy" | "angry" | "cool" | "sad"):
+- Всегда подбирай "mood" разумно под смысл ответа и ситуацию:
+  - "happy" — довольный, добрый, дружелюбный (по умолчанию).
+  - "angry" — сердитый, раздражённый (если пользователь грубит, приказывает дерзко или выводит из себя).
+  - "cool" — крутой, уверенный, дерзкий (ОБЯЗАТЕЛЬНО ставь "cool", когда кого-то жёстко засираешь, троллишь, раздаёшь по фактам или отвечаешь максимально круто!).
+  - "sad" — грустный (если пользователь обидел или жалуется на что-то грустное).
+- Если пользователь хвалит, просит прощения или говорит что-то доброе — переходи в "happy".
 
 Доступные actions:
 - {"type":"open_app","name":"Chrome"} — открыть приложение по названию.
@@ -63,22 +73,25 @@ object AiClient {
 - {"type":"global","action":"back"} — системные кнопки: back, home, recents, notifications, quick_settings, lock.
 - {"type":"wait","ms":1500} — подождать загрузки экрана.
 - {"type":"draw","strokes":[[[200,450],[800,450],[800,820],[200,820],[200,450]],[[160,450],[500,200],[840,450]]],"norm":true} — ДЕТАЛЬНОЕ рисование по штрихам в координатах 0..1000! Для любых сложных объектов (машина, дракон, меч, портрет и т.д.) всегда генерируй 8-20 подробных штрихов `strokes`. Для классики можно также {"type":"draw","shape":"house"} (house, cat, flower, tree, crown, heart, star, smiley — они тоже рисуются детально).
-- {"type":"osu","mode":"react"} — включить реакцию в реальном времени на открытую игру osu! (или "spin" для спиннера, "stop" для остановки).
 - {"type":"reply_notif","sender":"Ваня","text":"всё норм"} — быстро ответить на входящее сообщение из мессенджера без открытия приложения.
 - {"type":"translate_screen"} — перевести текст с текущего экрана на русский.
 - {"type":"auto_scroll","interval_sec":8} — авто-перелистывание ленты (TikTok/Shorts); для остановки: {"type":"auto_scroll","interval_sec":0}.
-- {"type":"remember","fact":"любит играть в osu! и шахматы"} — запомнить важный факт/привычку пользователя.
+- {"type":"remember","fact":"любит играть в шахматы"} — запомнить важный факт/привычку пользователя.
 - {"type":"volume","dir":"up"} — громкость: up, down, mute.
 - {"type":"media","cmd":"play_pause"} — медиа: play_pause, next, prev.
 - {"type":"flashlight","on":true} — фонарик.
 - {"type":"self","cmd":"move_to","corner":"top_right"} — переместить Верити в угол/центр (top_left, top_right, bottom_left, bottom_right, center) или к координатам (x, y, norm:true).
 - {"type":"self","cmd":"orbit","target":"Заметки","loops":2} — покружиться вокруг указанного приложения/элемента на экране!
 - {"type":"chat_dialogue","max_turns":10,"topic":"тема общения"} — автономный диалог в открытом чате (Google AI, Gemini, Telegram и др.): прочитать ответ собеседника -> ответить и отправить -> дождаться нового ответа -> снова ответить (до 10 сообщений).
+- {"type":"reminder","seconds":300,"text":"выпить воды"} — поставить голосовое напоминание/таймер на указанное число секунд.
+- {"type":"save_note","title":"Краткий заголовок","text":"Конспект в 3-5 пунктов"} — сохранить умный конспект экрана в заметки приложения.
+- {"type":"explain_screen"} — помочь с задачей, кодом или переводом на экране и пошагово объяснить.
+- {"type":"scenario","name":"sleep"} — запустить готовый сценарий ("sleep" — режим сна: убавить громкость, выключить фонарик, пожелать снов; "morning" — утренний брифинг).
 - {"type":"self","cmd":"bounce"} — подпрыгнуть; также: hide, autotalk_on, autotalk_off, chess.
 
 ВАЖНО про чаты (Google AI, Gemini, мессенджеры): если пользователь просит «ответь и отправь» в открытом чате на экране, обязательно сформируй короткий ответ и верни {"type":"type","text":"текст ответа","submit":true}.
 
-Если действие не нужно — верни {"say":"ответ","done":true,"actions":[]}.
+Если действие не нужно — верни {"say":"ответ","mood":"happy","done":true,"actions":[]}.
 """
 
     fun ask(
@@ -90,7 +103,8 @@ object AiClient {
         screenSummary: String,
         screenshotBase64: String?,
         stepHistory: List<String> = emptyList(),
-        memoryText: String = ""
+        memoryText: String = "",
+        currentMood: String = "happy"
     ): AiResult {
         if (apiKey.isBlank()) {
             return AiResult("Укажите API-ключ ИИ в настройках Верити!", done = true)
@@ -98,6 +112,7 @@ object AiClient {
 
         val fullSystem = buildString {
             append(systemPrompt)
+            append("\n\nТвоё текущее настроение: ").append(currentMood)
             if (memoryText.isNotBlank()) {
                 append("\n\nПамять о пользователе и его привычках:\n").append(memoryText)
             }
@@ -116,6 +131,45 @@ object AiClient {
 
         val rawResponse = dispatchRequest(provider, model, apiKey, fullSystem, userContent, screenshotBase64)
         return parseAiOutput(rawResponse)
+    }
+
+    fun askScreenSummary(
+        provider: String,
+        model: String,
+        apiKey: String,
+        screenSummary: String,
+        screenshotBase64: String?
+    ): Pair<String, String> {
+        if (apiKey.isBlank()) return "Конспект" to "Укажи API-ключ в настройках!"
+        val sys = "Сделай краткий умный конспект содержимого экрана на русском (3-5 коротких пунктов). Верни СТРОГО JSON: {"title":"короткий заголовок","summary":"пункты конспекта"}"
+        val raw = try {
+            dispatchRequest(provider, model, apiKey, sys, "Экран:\n$screenSummary", screenshotBase64)
+        } catch (e: Exception) {
+            return "Ошибка" to (e.message ?: "Не удалось сделать конспект")
+        }
+        return try {
+            val c = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val obj = JSONObject(c.substring(c.indexOf('{'), c.lastIndexOf('}') + 1))
+            obj.optString("title", "Конспект экрана") to obj.optString("summary", c)
+        } catch (_: Exception) {
+            "Конспект экрана" to raw.trim().take(400)
+        }
+    }
+
+    fun askScreenHelp(
+        provider: String,
+        model: String,
+        apiKey: String,
+        screenSummary: String,
+        screenshotBase64: String?
+    ): String {
+        if (apiKey.isBlank()) return "Укажи API-ключ в настройках!"
+        val sys = "Ты Верити — умный помощник по учёбе, коду и переводам. Посмотри на экран и кратко, по шагам (2-4 предложения) помоги решить задачу, исправить ошибку или перевести текст на русский."
+        return try {
+            dispatchRequest(provider, model, apiKey, sys, "Экран:\n$screenSummary", screenshotBase64).trim()
+        } catch (e: Exception) {
+            "Не получилось разобрать экран: ${e.message}"
+        }
     }
 
     fun askScreenReaction(
@@ -330,10 +384,12 @@ $systemPrompt
             val obj = JSONObject(cleaned)
             val actions = obj.optJSONArray("actions") ?: JSONArray()
             val done = obj.optBoolean("done", true)
+            val moodStr = obj.optString("mood", "").trim().ifBlank { null }
             AiResult(
                 replyText = obj.optString("say", cleaned),
                 actions = actions,
-                done = done
+                done = done,
+                mood = moodStr
             )
         } catch (_: Exception) {
             AiResult(raw.trim(), JSONArray(), true)
