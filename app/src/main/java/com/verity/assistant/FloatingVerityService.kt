@@ -53,7 +53,10 @@ class FloatingVerityService : Service() {
     private var autoTalkEnabled = true
     private var screenReactEnabled = true
     private var notifReadEnabled = true
+    private var wallBumpEnabled = true
+    private var lastWallBumpTime = 0L
     private var lastNotifSender = ""
+    private val wallBumpPhrases = listOf("Ай!", "Ай больно!", "Хватит!", "Перестань!")
 
     private var initialX = 0
     private var initialY = 0
@@ -163,6 +166,7 @@ class FloatingVerityService : Service() {
         autoTalkEnabled = prefs.getBoolean("auto_talk_enabled", true)
         screenReactEnabled = prefs.getBoolean("screen_react_enabled", true)
         notifReadEnabled = prefs.getBoolean("notif_read_enabled", true)
+        wallBumpEnabled = prefs.getBoolean("wall_bump_enabled", true)
         val sizeDp = prefs.getInt("mascot_size_dp", 68)
         val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
 
@@ -206,6 +210,7 @@ class FloatingVerityService : Service() {
         autoTalkEnabled = prefs.getBoolean("auto_talk_enabled", true)
         screenReactEnabled = prefs.getBoolean("screen_react_enabled", true)
         notifReadEnabled = prefs.getBoolean("notif_read_enabled", true)
+        wallBumpEnabled = prefs.getBoolean("wall_bump_enabled", true)
         val sizeDp = prefs.getInt("mascot_size_dp", 68)
         val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
         if (::mascotView.isInitialized) {
@@ -269,7 +274,7 @@ class FloatingVerityService : Service() {
                 } else {
                     val dm = resources.displayMetrics
                     val nearEdge = mascotParams.x < 60 || mascotParams.x > dm.widthPixels - mascotParams.width - 60
-                    if (abs(velY) > 6f || nearEdge) {
+                    if (abs(velX) > 6f || abs(velY) > 6f || nearEdge) {
                         startPhysicsDrop(velX * 0.9f, velY * 0.9f)
                     }
                 }
@@ -296,16 +301,20 @@ class FloatingVerityService : Service() {
                 var nx = mascotParams.x + vx.toInt()
                 var ny = mascotParams.y + vy.toInt()
 
+                var hitWallHard = false
                 if (nx < 0) {
+                    if (abs(vx) > 9f) hitWallHard = true
                     nx = 0
                     vx = -vx * 0.6f
                 } else if (nx > maxX) {
+                    if (abs(vx) > 9f) hitWallHard = true
                     nx = maxX
                     vx = -vx * 0.6f
                 }
 
                 if (ny >= maxY) {
                     ny = maxY
+                    if (abs(vy) > 13f) hitWallHard = true
                     if (abs(vy) > 7f) {
                         vy = -vy * 0.52f
                     } else {
@@ -316,8 +325,17 @@ class FloatingVerityService : Service() {
                         return
                     }
                 } else if (ny < 40) {
+                    if (abs(vy) > 9f) hitWallHard = true
                     ny = 40
                     vy = -vy * 0.5f
+                }
+
+                if (hitWallHard && wallBumpEnabled) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastWallBumpTime > 1800L) {
+                        lastWallBumpTime = now
+                        speak(wallBumpPhrases.random(), 2400L)
+                    }
                 }
 
                 mascotParams.x = nx
@@ -555,7 +573,7 @@ class FloatingVerityService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "✨ Верити v2.6"
+            text = "✨ Верити v2.9"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD60A"))
