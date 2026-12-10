@@ -191,6 +191,20 @@ class VerityAccessibilityService : AccessibilityService() {
         recentOsuTaps.clear()
     }
 
+    fun osuPlaySequence(sequence: JSONArray) {
+        val dm = resources.displayMetrics
+        for (i in 0 until sequence.length()) {
+            val item = sequence.optJSONObject(i) ?: continue
+            val delay = item.optLong("delay_ms", (i * 250L)).coerceIn(0L, 15000L)
+            val x = item.optDouble("x", 500.0).toFloat()
+            val y = item.optDouble("y", 500.0).toFloat()
+            val norm = item.optBoolean("norm", x in 0f..1000f && y in 0f..1000f)
+            val px = if (norm) (x / 1000f) * dm.widthPixels else x
+            val py = if (norm) (y / 1000f) * dm.heightPixels else y
+            handler.postDelayed({ dispatchTap(px, py) }, delay)
+        }
+    }
+
     fun osuSpin(durationMs: Long = 1400L) {
         val dm = resources.displayMetrics
         val cx = dm.widthPixels / 2f
