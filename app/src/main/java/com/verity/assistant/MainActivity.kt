@@ -86,7 +86,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
         }
         val subtitle = TextView(this).apply {
-            text = "v2.6  •  Умный ИИ на вашем экране"
+            text = "v2.9  •  Умный ИИ на вашем экране"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD60A"))
@@ -243,6 +243,10 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("notif_read_enabled", isChecked).apply()
             notifyServiceUpdate()
         }
+        val wallBumpSwitch = makeToggleRow("💥 Реакция на удары об стены («Ай больно!»)", prefs.getBoolean("wall_bump_enabled", true)) { isChecked ->
+            prefs.edit().putBoolean("wall_bump_enabled", isChecked).apply()
+            notifyServiceUpdate()
+        }
 
         settingsCard.addView(sizeLabel)
         settingsCard.addView(sizeSeek)
@@ -251,6 +255,7 @@ class MainActivity : AppCompatActivity() {
         settingsCard.addView(autoTalkSwitch)
         settingsCard.addView(screenReactSwitch)
         settingsCard.addView(notifReadSwitch)
+        settingsCard.addView(wallBumpSwitch)
         container.addView(settingsCard)
 
         // ==================== ИИ, ПАМЯТЬ И РАЗРАБОТКА ====================
