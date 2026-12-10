@@ -34,12 +34,6 @@ class VerityAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
 
-    @Volatile
-    var isOsuReacting = false
-        private set
-
-    private val recentOsuTaps = mutableListOf<Triple<Float, Float, Long>>()
-
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -51,7 +45,6 @@ class VerityAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        isOsuReacting = false
         handler.removeCallbacksAndMessages(null)
         if (instance === this) instance = null
     }
@@ -169,176 +162,6 @@ class VerityAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             callback(null)
         }
-    }
-
-    fun startOsuReactionLoop(onStatus: (String) -> Unit) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            onStatus("Авто-реакция osu! требует Android 11+")
-            return
-        }
-        if (isOsuReacting) {
-            onStatus("Авто-реакция osu! уже работает! Скажи «стоп» чтобы выключить.")
-            return
-        }
-        recentOsuTaps.clear()
-        isOsuReacting = true
-        onStatus("Режим osu! включён 🎮 Нажимаю только на круги нот. Скажи «стоп» чтобы выключить.")
-        scheduleOsuFrame(150L)
-    }
-
-    fun stopOsuReactionLoop() {
-        isOsuReacting = false
-        recentOsuTaps.clear()
-    }
-
-    fun osuPlaySequence(sequence: JSONArray) {
-        val dm = resources.displayMetrics
-        for (i in 0 until sequence.length()) {
-            val item = sequence.optJSONObject(i) ?: continue
-            val delay = item.optLong("delay_ms", (i * 250L)).coerceIn(0L, 15000L)
-            val x = item.optDouble("x", 500.0).toFloat()
-            val y = item.optDouble("y", 500.0).toFloat()
-            val norm = item.optBoolean("norm", x in 0f..1000f && y in 0f..1000f)
-            val px = if (norm) (x / 1000f) * dm.widthPixels else x
-            val py = if (norm) (y / 1000f) * dm.heightPixels else y
-            handler.postDelayed({ dispatchTap(px, py) }, delay)
-        }
-    }
-
-    fun osuSpin(durationMs: Long = 1400L) {
-        val dm = resources.displayMetrics
-        val cx = dm.widthPixels / 2f
-        val cy = dm.heightPixels / 2f
-        val r = dm.widthPixels * 0.22f
-        val p = Path()
-        val steps = 36
-        for (i in 0..steps) {
-            val ang = (i * 2 * Math.PI) / 12.0
-            val px = cx + (r * cos(ang)).toFloat()
-            val py = cy + (r * sin(ang)).toFloat()
-            if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p, 0, durationMs.coerceIn(400L, 4000L)))
-            .build()
-        dispatchGesture(gesture, null, null)
-    }
-
-    private fun scheduleOsuFrame(delayMs: Long) {
-        if (!isOsuReacting) return
-        handler.postDelayed({ runOsuFrame() }, delayMs)
-    }
-
-    private fun runOsuFrame() {
-        if (!isOsuReacting || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        try {
-            takeScreenshot(
-                Display.DEFAULT_DISPLAY,
-                ContextCompat.getMainExecutor(this),
-                object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        if (!isOsuReacting) {
-                            screenshot.hardwareBuffer.close()
-                            return
-                        }
-                        try {
-                            val hwBmp = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                            screenshot.hardwareBuffer.close()
-                            if (hwBmp != null) {
-                                val softBmp = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
-                                hwBmp.recycle()
-                                if (softBmp != null) {
-                                    detectAndTapOsuCircles(softBmp)
-                                    softBmp.recycle()
-                                }
-                            }
-                        } catch (_: Exception) {}
-                        scheduleOsuFrame(280L)
-                    }
-
-                    override fun onFailure(errorCode: Int) {
-                        scheduleOsuFrame(420L)
-                    }
-                }
-            )
-        } catch (_: Exception) {
-            scheduleOsuFrame(450L)
-        }
-    }
-
-    private fun detectAndTapOsuCircles(bmp: Bitmap) {
-        val targetW = 160
-        val targetH = ((bmp.height.toFloat() / bmp.width) * targetW).toInt().coerceAtLeast(90)
-        val small = Bitmap.createScaledBitmap(bmp, targetW, targetH, false)
-        val pixels = IntArray(targetW * targetH)
-        small.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-        small.recycle()
-
-        val yStart = (targetH * 0.14f).toInt()
-        val yEnd = (targetH * 0.86f).toInt()
-        val xStart = (targetW * 0.06f).toInt()
-        val xEnd = (targetW * 0.94f).toInt()
-
-        val gridCols = 16
-        val gridRows = 12
-        val cellScores = IntArray(gridCols * gridRows)
-        val cellSumX = IntArray(gridCols * gridRows)
-        val cellSumY = IntArray(gridCols * gridRows)
-        var totalBrightCells = 0
-
-        for (y in yStart until yEnd) {
-            val rowOff = y * targetW
-            val gr = ((y - yStart) * gridRows / (yEnd - yStart).coerceAtLeast(1)).coerceIn(0, gridRows - 1)
-            for (x in xStart until xEnd) {
-                val px = pixels[rowOff + x]
-                val r = (px shr 16) and 0xFF
-                val g = (px shr 8) and 0xFF
-                val b = px and 0xFF
-                val maxC = max(r, max(g, b))
-                val minC = min(r, min(g, b))
-                val sat = maxC - minC
-                // Ищем именно яркие насыщенные кольца/ноты на тёмном игровом фоне osu!
-                if (maxC >= 180 && sat >= 90) {
-                    val gc = ((x - xStart) * gridCols / (xEnd - xStart).coerceAtLeast(1)).coerceIn(0, gridCols - 1)
-                    val idx = gr * gridCols + gc
-                    cellScores[idx]++
-                    cellSumX[idx] += x
-                    cellSumY[idx] += y
-                }
-            }
-        }
-
-        for (cnt in cellScores) {
-            if (cnt >= 4) totalBrightCells++
-        }
-        // Если больше 30% экрана ярко светится — это меню или рабочий стол, а не игровое поле osu! Не тыкаем зря!
-        if (totalBrightCells > (gridCols * gridRows * 0.30f)) {
-            return
-        }
-
-        val now = System.currentTimeMillis()
-        recentOsuTaps.removeAll { now - it.third > 420L }
-
-        val candidates = mutableListOf<Triple<Int, Float, Float>>()
-        for (idx in cellScores.indices) {
-            val cnt = cellScores[idx]
-            if (cnt in 4..45) {
-                val avgX = cellSumX[idx].toFloat() / cnt
-                val avgY = cellSumY[idx].toFloat() / cnt
-                val sx = (avgX / targetW) * resources.displayMetrics.widthPixels
-                val sy = (avgY / targetH) * resources.displayMetrics.heightPixels
-                // Не нажимать повторно в ту же точку, если только что нажали
-                val recentlyTapped = recentOsuTaps.any { abs(it.first - sx) < 65f && abs(it.second - sy) < 65f }
-                if (!recentlyTapped) {
-                    candidates.add(Triple(cnt, sx, sy))
-                }
-            }
-        }
-        candidates.sortByDescending { it.first }
-
-        val best = candidates.firstOrNull() ?: return
-        recentOsuTaps.add(Triple(best.second, best.third, now))
-        dispatchTap(best.second, best.third)
     }
 
     private fun toScreenX(x: Float, normalized: Boolean): Float {
