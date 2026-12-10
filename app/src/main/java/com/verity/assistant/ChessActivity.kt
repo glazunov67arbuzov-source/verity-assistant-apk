@@ -392,6 +392,7 @@ class ChessActivity : AppCompatActivity() {
         val moves = getLegalMoves(board, forWhite, castling, epRow, epCol)
         if (moves.isEmpty()) {
             gameOver = true
+            if (MoodManager.cheerUpFromGame(this)) { Toast.makeText(this, "Верити подбодрился от шахмат! 😊", Toast.LENGTH_SHORT).show() }
             val inCheck = isKingInCheck(board, forWhite)
             statusBanner.text = when {
                 inCheck && !forWhite -> "Мат! Ты победил Верити! 🏆"
