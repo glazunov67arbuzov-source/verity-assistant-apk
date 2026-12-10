@@ -10,13 +10,19 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
 import java.io.ByteArrayOutputStream
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 class VerityAccessibilityService : AccessibilityService() {
@@ -25,6 +31,14 @@ class VerityAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: VerityAccessibilityService? = null
     }
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    var isOsuReacting = false
+        private set
+
+    private val recentOsuTaps = mutableListOf<Triple<Float, Float, Long>>()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -37,32 +51,68 @@ class VerityAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        isOsuReacting = false
+        handler.removeCallbacksAndMessages(null)
         if (instance === this) instance = null
     }
 
+    fun getActivePackageName(): String = rootInActiveWindow?.packageName?.toString().orEmpty()
+
+    fun findNodeCenter(target: String): Pair<Int, Int>? {
+        val root = rootInActiveWindow ?: return null
+        val node = findBestNodeByText(root, target) ?: return null
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        return if (r.width() > 0 && r.height() > 0) Pair(r.centerX(), r.centerY()) else null
+    }
+
     fun describeScreen(): String {
-        val root = rootInActiveWindow ?: return ""
+        val dm = resources.displayMetrics
+        val root = rootInActiveWindow ?: return "Screen: ${dm.widthPixels}x${dm.heightPixels}"
         val lines = mutableListOf<String>()
+        lines.add("Screen: ${dm.widthPixels}x${dm.heightPixels}, Package: ${root.packageName ?: "unknown"}")
         collectNodes(root, lines, 0)
-        return lines.take(45).joinToString("\n")
+        return lines.take(90).joinToString("\n")
+    }
+
+    fun readChatContextText(): String {
+        val root = rootInActiveWindow ?: return ""
+        val chunks = mutableListOf<String>()
+        fun walk(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 20 || chunks.size >= 80) return
+            val t = n.text?.toString()?.trim().orEmpty()
+            if (t.isNotEmpty() && !n.isEditable && t.length >= 2) {
+                if (chunks.lastOrNull() != t) chunks.add(t)
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+        }
+        walk(root, 0)
+        return chunks.takeLast(30).joinToString("\n").takeLast(2500)
     }
 
     private fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
-        if (node == null || out.size >= 45 || depth > 14) return
+        if (node == null || out.size >= 90 || depth > 18) return
         val txt = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
         val label = if (txt.isNotEmpty()) txt else desc
-        if (label.isNotEmpty() && (node.isClickable || node.isEditable || txt.length <= 60)) {
+        val interesting = label.isNotEmpty() || node.isEditable || node.isClickable
+        if (interesting && (node.isClickable || node.isEditable || node.isScrollable || txt.length <= 220)) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
-            val cx = rect.centerX()
-            val cy = rect.centerY()
-            val kind = when {
-                node.isEditable -> "input"
-                node.isClickable -> "btn"
-                else -> "text"
+            if (rect.width() > 0 && rect.height() > 0) {
+                val cx = rect.centerX()
+                val cy = rect.centerY()
+                val kind = when {
+                    node.isEditable -> "input"
+                    node.isClickable -> "btn"
+                    node.isScrollable -> "scroll"
+                    else -> "text"
+                }
+                val safeLabel = label.replace("\n", " ").take(120)
+                if (safeLabel.isNotEmpty() || node.isEditable) {
+                    out.add("[$kind] '$safeLabel' @($cx,$cy) [${rect.left},${rect.top},${rect.right},${rect.bottom}]")
+                }
             }
-            out.add("[$kind] '$label' @($cx,$cy)")
         }
         for (i in 0 until node.childCount) {
             collectNodes(node.getChild(i), out, depth + 1)
@@ -121,61 +171,423 @@ class VerityAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun tapTarget(target: String, x: Int, y: Int): Boolean {
+    fun startOsuReactionLoop(onStatus: (String) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onStatus("Авто-реакция osu! требует Android 11+")
+            return
+        }
+        if (isOsuReacting) {
+            onStatus("Авто-реакция osu! уже работает! Скажи «стоп» чтобы выключить.")
+            return
+        }
+        recentOsuTaps.clear()
+        isOsuReacting = true
+        onStatus("Режим osu! включён 🎮 Нажимаю только на круги нот. Скажи «стоп» чтобы выключить.")
+        scheduleOsuFrame(150L)
+    }
+
+    fun stopOsuReactionLoop() {
+        isOsuReacting = false
+        recentOsuTaps.clear()
+    }
+
+    fun osuSpin(durationMs: Long = 1400L) {
+        val dm = resources.displayMetrics
+        val cx = dm.widthPixels / 2f
+        val cy = dm.heightPixels / 2f
+        val r = dm.widthPixels * 0.22f
+        val p = Path()
+        val steps = 36
+        for (i in 0..steps) {
+            val ang = (i * 2 * Math.PI) / 12.0
+            val px = cx + (r * cos(ang)).toFloat()
+            val py = cy + (r * sin(ang)).toFloat()
+            if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p, 0, durationMs.coerceIn(400L, 4000L)))
+            .build()
+        dispatchGesture(gesture, null, null)
+    }
+
+    private fun scheduleOsuFrame(delayMs: Long) {
+        if (!isOsuReacting) return
+        handler.postDelayed({ runOsuFrame() }, delayMs)
+    }
+
+    private fun runOsuFrame() {
+        if (!isOsuReacting || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                ContextCompat.getMainExecutor(this),
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        if (!isOsuReacting) {
+                            screenshot.hardwareBuffer.close()
+                            return
+                        }
+                        try {
+                            val hwBmp = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                            screenshot.hardwareBuffer.close()
+                            if (hwBmp != null) {
+                                val softBmp = hwBmp.copy(Bitmap.Config.ARGB_8888, false)
+                                hwBmp.recycle()
+                                if (softBmp != null) {
+                                    detectAndTapOsuCircles(softBmp)
+                                    softBmp.recycle()
+                                }
+                            }
+                        } catch (_: Exception) {}
+                        scheduleOsuFrame(280L)
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        scheduleOsuFrame(420L)
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            scheduleOsuFrame(450L)
+        }
+    }
+
+    private fun detectAndTapOsuCircles(bmp: Bitmap) {
+        val targetW = 160
+        val targetH = ((bmp.height.toFloat() / bmp.width) * targetW).toInt().coerceAtLeast(90)
+        val small = Bitmap.createScaledBitmap(bmp, targetW, targetH, false)
+        val pixels = IntArray(targetW * targetH)
+        small.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+        small.recycle()
+
+        val yStart = (targetH * 0.14f).toInt()
+        val yEnd = (targetH * 0.86f).toInt()
+        val xStart = (targetW * 0.06f).toInt()
+        val xEnd = (targetW * 0.94f).toInt()
+
+        val gridCols = 16
+        val gridRows = 12
+        val cellScores = IntArray(gridCols * gridRows)
+        val cellSumX = IntArray(gridCols * gridRows)
+        val cellSumY = IntArray(gridCols * gridRows)
+        var totalBrightCells = 0
+
+        for (y in yStart until yEnd) {
+            val rowOff = y * targetW
+            val gr = ((y - yStart) * gridRows / (yEnd - yStart).coerceAtLeast(1)).coerceIn(0, gridRows - 1)
+            for (x in xStart until xEnd) {
+                val px = pixels[rowOff + x]
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                val maxC = max(r, max(g, b))
+                val minC = min(r, min(g, b))
+                val sat = maxC - minC
+                // Ищем именно яркие насыщенные кольца/ноты на тёмном игровом фоне osu!
+                if (maxC >= 180 && sat >= 90) {
+                    val gc = ((x - xStart) * gridCols / (xEnd - xStart).coerceAtLeast(1)).coerceIn(0, gridCols - 1)
+                    val idx = gr * gridCols + gc
+                    cellScores[idx]++
+                    cellSumX[idx] += x
+                    cellSumY[idx] += y
+                }
+            }
+        }
+
+        for (cnt in cellScores) {
+            if (cnt >= 4) totalBrightCells++
+        }
+        // Если больше 30% экрана ярко светится — это меню или рабочий стол, а не игровое поле osu! Не тыкаем зря!
+        if (totalBrightCells > (gridCols * gridRows * 0.30f)) {
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        recentOsuTaps.removeAll { now - it.third > 420L }
+
+        val candidates = mutableListOf<Triple<Int, Float, Float>>()
+        for (idx in cellScores.indices) {
+            val cnt = cellScores[idx]
+            if (cnt in 4..45) {
+                val avgX = cellSumX[idx].toFloat() / cnt
+                val avgY = cellSumY[idx].toFloat() / cnt
+                val sx = (avgX / targetW) * resources.displayMetrics.widthPixels
+                val sy = (avgY / targetH) * resources.displayMetrics.heightPixels
+                // Не нажимать повторно в ту же точку, если только что нажали
+                val recentlyTapped = recentOsuTaps.any { abs(it.first - sx) < 65f && abs(it.second - sy) < 65f }
+                if (!recentlyTapped) {
+                    candidates.add(Triple(cnt, sx, sy))
+                }
+            }
+        }
+        candidates.sortByDescending { it.first }
+
+        val best = candidates.firstOrNull() ?: return
+        recentOsuTaps.add(Triple(best.second, best.third, now))
+        dispatchTap(best.second, best.third)
+    }
+
+    private fun toScreenX(x: Float, normalized: Boolean): Float {
+        val dm = resources.displayMetrics
+        val px = if (normalized) (x / 1000f) * dm.widthPixels else x
+        return px.coerceIn(1f, (dm.widthPixels - 1).toFloat())
+    }
+
+    private fun toScreenY(y: Float, normalized: Boolean): Float {
+        val dm = resources.displayMetrics
+        val py = if (normalized) (y / 1000f) * dm.heightPixels else y
+        return py.coerceIn(1f, (dm.heightPixels - 1).toFloat())
+    }
+
+    fun tapTarget(target: String, x: Int, y: Int, normalized: Boolean = false): Boolean {
         val root = rootInActiveWindow
         if (root != null && target.isNotBlank()) {
-            val matched = findNodeByText(root, target)
+            val matched = findBestNodeByText(root, target)
             if (matched != null) {
-                if (matched.isClickable && matched.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                val clickTarget = findClickableSelfOrParent(matched)
+                if (clickTarget != null && clickTarget.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     return true
                 }
                 val r = Rect()
                 matched.getBoundsInScreen(r)
-                return dispatchTap(r.centerX().toFloat(), r.centerY().toFloat())
+                if (r.width() > 0 && r.height() > 0) {
+                    return dispatchTap(r.centerX().toFloat(), r.centerY().toFloat())
+                }
             }
         }
         if (x > 0 && y > 0) {
-            return dispatchTap(x.toFloat(), y.toFloat())
+            return dispatchTap(toScreenX(x.toFloat(), normalized), toScreenY(y.toFloat(), normalized))
         }
         return false
     }
 
-    private fun findNodeByText(node: AccessibilityNodeInfo?, target: String): AccessibilityNodeInfo? {
-        if (node == null) return null
-        val t = node.text?.toString().orEmpty()
-        val d = node.contentDescription?.toString().orEmpty()
-        if (t.contains(target, ignoreCase = true) || d.contains(target, ignoreCase = true)) {
-            return node
-        }
-        for (i in 0 until node.childCount) {
-            val res = findNodeByText(node.getChild(i), target)
-            if (res != null) return res
-        }
-        return null
-    }
+    fun longPress(target: String, x: Int, y: Int, durationMs: Long, normalized: Boolean = false): Boolean {
+        val dur = durationMs.coerceIn(300L, 60000L)
+        var px = if (x > 0) toScreenX(x.toFloat(), normalized) else resources.displayMetrics.widthPixels / 2f
+        var py = if (y > 0) toScreenY(y.toFloat(), normalized) else resources.displayMetrics.heightPixels / 2f
 
-    fun dispatchTap(x: Float, y: Float): Boolean {
-        val path = Path().apply { moveTo(x, y) }
+        val root = rootInActiveWindow
+        if (root != null && target.isNotBlank()) {
+            val matched = findBestNodeByText(root, target)
+            if (matched != null) {
+                val r = Rect()
+                matched.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0) {
+                    px = r.centerX().toFloat()
+                    py = r.centerY().toFloat()
+                }
+            }
+        }
+        val path = Path().apply { moveTo(px, py) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, dur))
             .build()
         return dispatchGesture(gesture, null, null)
     }
 
-    fun typeText(text: String): Boolean {
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 350L, normalized: Boolean = true): Boolean {
+        val sx1 = toScreenX(x1, normalized)
+        val sy1 = toScreenY(y1, normalized)
+        val sx2 = toScreenX(x2, normalized)
+        val sy2 = toScreenY(y2, normalized)
+        val path = Path().apply {
+            moveTo(sx1, sy1)
+            lineTo(sx2, sy2)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(80L, 5000L)))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun scrollDirection(direction: String): Boolean {
+        return when (direction.lowercase()) {
+            "down" -> swipe(500f, 780f, 500f, 250f, 380L, true)
+            "up" -> swipe(500f, 250f, 500f, 780f, 380L, true)
+            "left" -> swipe(820f, 500f, 180f, 500f, 350L, true)
+            "right" -> swipe(180f, 500f, 820f, 500f, 350L, true)
+            else -> swipe(500f, 780f, 500f, 250f, 380L, true)
+        }
+    }
+
+    private fun findClickableSelfOrParent(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        var curr = node
+        var steps = 0
+        while (curr != null && steps < 4) {
+            if (curr.isClickable) return curr
+            curr = curr.parent
+            steps++
+        }
+        return null
+    }
+
+    private fun findBestNodeByText(root: AccessibilityNodeInfo, target: String): AccessibilityNodeInfo? {
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestScore = 0
+
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 16) return
+            val t = node.text?.toString()?.trim().orEmpty()
+            val d = node.contentDescription?.toString()?.trim().orEmpty()
+            var score = 0
+            if (t.equals(target, ignoreCase = true) || d.equals(target, ignoreCase = true)) {
+                score = 100
+            } else if (t.startsWith(target, ignoreCase = true) || d.startsWith(target, ignoreCase = true)) {
+                score = 60
+            } else if (t.contains(target, ignoreCase = true) || d.contains(target, ignoreCase = true)) {
+                score = 30
+            }
+            if (score > 0) {
+                if (node.isClickable || node.isEditable) score += 25
+                else if (findClickableSelfOrParent(node) != null) score += 15
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0 && score > bestScore) {
+                    bestScore = score
+                    bestNode = node
+                }
+            }
+            for (i in 0 until node.childCount) {
+                visit(node.getChild(i), depth + 1)
+            }
+        }
+        visit(root, 0)
+        return bestNode
+    }
+
+    fun dispatchTap(x: Float, y: Float): Boolean {
+        val dm = resources.displayMetrics
+        val cx = x.coerceIn(1f, (dm.widthPixels - 1).toFloat())
+        val cy = y.coerceIn(1f, (dm.heightPixels - 1).toFloat())
+        val path = Path().apply { moveTo(cx, cy) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun typeText(text: String, submit: Boolean = false): Boolean {
         val root = rootInActiveWindow ?: return false
         val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditable(root) ?: return false
+        target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
 
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-            return true
+        var ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!ok) {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("VerityText", text))
+            ok = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         }
-        // Fallback через буфер обмена и вставку
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("VerityCode", text))
-        return target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        if (submit) {
+            handler.postDelayed({ pressEnter() }, 350L)
+        }
+        return ok
+    }
+
+    fun pressEnter(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val editTarget = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditable(root)
+
+        // 1. Ищем кнопку отправки по тексту / описанию / resourceId (включая родительские кликабельные ноды и тап по координатам)
+        val sendKeywords = listOf(
+            "отправить", "send", "submit", "спросить", "ask", "послать",
+            "поиск", "search", "найти", "go", "готово", "done", "enter"
+        )
+        val candidates = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
+        fun scanButtons(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 20) return
+            if (!n.isEditable && n.isVisibleToUser) {
+                val txt = n.text?.toString()?.trim().orEmpty().lowercase()
+                val desc = n.contentDescription?.toString()?.trim().orEmpty().lowercase()
+                val vid = n.viewIdResourceName?.lowercase().orEmpty()
+                for ((idx, kw) in sendKeywords.withIndex()) {
+                    if (txt == kw || desc == kw || desc.contains(kw) || txt.contains(kw) || vid.contains(kw)) {
+                        val r = Rect()
+                        n.getBoundsInScreen(r)
+                        if (r.width() > 0 && r.height() > 0) {
+                            val bonus = if (n.isClickable || findClickableSelfOrParent(n) != null) 0 else 20
+                            candidates.add(Pair(idx + bonus, n))
+                            break
+                        }
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) scanButtons(n.getChild(i), depth + 1)
+        }
+        scanButtons(root, 0)
+        val bestBtn = candidates.minByOrNull { it.first }?.second
+        if (bestBtn != null) {
+            val clickable = findClickableSelfOrParent(bestBtn) ?: bestBtn
+            val clicked = clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val r = Rect()
+            clickable.getBoundsInScreen(r)
+            if (r.width() > 0 && r.height() > 0) {
+                dispatchTap(r.centerX().toFloat(), r.centerY().toFloat())
+                return true
+            }
+            if (clicked) return true
+        }
+
+        // 2. Если у кнопки отправки нет текста (просто иконка ➤ / ↑ справа от поля ввода)
+        if (editTarget != null) {
+            val er = Rect()
+            editTarget.getBoundsInScreen(er)
+            var adjBtn: AccessibilityNodeInfo? = null
+            var bestX = Int.MIN_VALUE
+            fun scanAdjacent(n: AccessibilityNodeInfo?, depth: Int) {
+                if (n == null || depth > 20) return
+                if (!n.isEditable && n.isClickable && n.isVisibleToUser) {
+                    val r = Rect()
+                    n.getBoundsInScreen(r)
+                    if (r.width() in 20..260 && r.height() in 20..260) {
+                        val sameBand = kotlin.math.abs(r.centerY() - er.centerY()) <= (er.height().coerceAtLeast(80) * 1.4f)
+                        val toRight = r.centerX() >= er.centerX()
+                        if (sameBand && toRight && r.centerX() > bestX) {
+                            bestX = r.centerX()
+                            adjBtn = n
+                        }
+                    }
+                }
+                for (i in 0 until n.childCount) scanAdjacent(n.getChild(i), depth + 1)
+            }
+            scanAdjacent(root, 0)
+            adjBtn?.let { btn ->
+                btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                val r = Rect()
+                btn.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0) {
+                    dispatchTap(r.centerX().toFloat(), r.centerY().toFloat())
+                    return true
+                }
+            }
+        }
+
+        // 3. Последний фолбэк — IME Enter
+        if (editTarget != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (editTarget.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun performGlobal(actionName: String): Boolean {
+        return when (actionName.lowercase()) {
+            "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
+            "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+            "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+            "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            "quick_settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            "lock" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            } else {
+                false
+            }
+            else -> false
+        }
     }
 
     private fun findFirstEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -188,88 +600,162 @@ class VerityAccessibilityService : AccessibilityService() {
         return null
     }
 
-    fun drawShape(shape: String, customPoints: List<Pair<Float, Float>>? = null) {
+    fun drawShape(
+        shape: String,
+        strokesList: List<List<Pair<Float, Float>>>? = null,
+        normalized: Boolean = true
+    ) {
         val dm = resources.displayMetrics
         val cx = dm.widthPixels / 2f
         val cy = dm.heightPixels / 2f
-        val r = dm.widthPixels * 0.25f
+        val r = dm.widthPixels * 0.28f
 
         val strokes = mutableListOf<Path>()
 
-        if (!customPoints.isNullOrEmpty() && customPoints.size >= 2) {
-            val p = Path().apply {
-                moveTo(customPoints[0].first, customPoints[0].second)
-                for (i in 1 until customPoints.size) {
-                    lineTo(customPoints[i].first, customPoints[i].second)
+        if (!strokesList.isNullOrEmpty()) {
+            for (poly in strokesList) {
+                if (poly.size < 2) continue
+                val p = Path()
+                p.moveTo(toScreenX(poly[0].first, normalized), toScreenY(poly[0].second, normalized))
+                for (i in 1 until poly.size) {
+                    p.lineTo(toScreenX(poly[i].first, normalized), toScreenY(poly[i].second, normalized))
                 }
+                strokes.add(p)
             }
-            strokes.add(p)
         } else {
             when (shape.lowercase()) {
+                "house" -> {
+                    // Стены
+                    strokes.add(polyPath(listOf(cx - r * 0.85f to cy - r * 0.1f, cx + r * 0.85f to cy - r * 0.1f, cx + r * 0.85f to cy + r * 0.95f, cx - r * 0.85f to cy + r * 0.95f, cx - r * 0.85f to cy - r * 0.1f)))
+                    // Крыша
+                    strokes.add(polyPath(listOf(cx - r * 1.02f to cy - r * 0.1f, cx to cy - r * 0.95f, cx + r * 1.02f to cy - r * 0.1f)))
+                    // Труба + дымок
+                    strokes.add(polyPath(listOf(cx + r * 0.35f to cy - r * 0.65f, cx + r * 0.35f to cy - r * 1.05f, cx + r * 0.58f to cy - r * 1.05f, cx + r * 0.58f to cy - r * 0.48f)))
+                    strokes.add(polyPath(listOf(cx + r * 0.46f to cy - r * 1.12f, cx + r * 0.56f to cy - r * 1.25f, cx + r * 0.44f to cy - r * 1.38f)))
+                    // Дверь + ручка
+                    strokes.add(polyPath(listOf(cx - r * 0.55f to cy + r * 0.95f, cx - r * 0.55f to cy + r * 0.32f, cx - r * 0.15f to cy + r * 0.32f, cx - r * 0.15f to cy + r * 0.95f)))
+                    strokes.add(circlePath(cx - r * 0.23f, cy + r * 0.65f, r * 0.04f))
+                    // Окно с рамой
+                    strokes.add(polyPath(listOf(cx + r * 0.15f to cy + r * 0.18f, cx + r * 0.62f to cy + r * 0.18f, cx + r * 0.62f to cy + r * 0.62f, cx + r * 0.15f to cy + r * 0.62f, cx + r * 0.15f to cy + r * 0.18f)))
+                    strokes.add(polyPath(listOf(cx + r * 0.385f to cy + r * 0.18f, cx + r * 0.385f to cy + r * 0.62f)))
+                    strokes.add(polyPath(listOf(cx + r * 0.15f to cy + r * 0.40f, cx + r * 0.62f to cy + r * 0.40f)))
+                    // Солнышко и земля
+                    strokes.add(circlePath(cx - r * 0.95f, cy - r * 1.15f, r * 0.18f))
+                    strokes.add(polyPath(listOf(cx - r * 1.25f to cy + r * 0.95f, cx + r * 1.25f to cy + r * 0.95f)))
+                }
+                "cat" -> {
+                    strokes.add(circlePath(cx, cy - r * 0.15f, r * 0.65f))
+                    strokes.add(polyPath(listOf(cx - r * 0.50f to cy - r * 0.58f, cx - r * 0.65f to cy - r * 1.15f, cx - r * 0.15f to cy - r * 0.76f)))
+                    strokes.add(polyPath(listOf(cx + r * 0.50f to cy - r * 0.58f, cx + r * 0.65f to cy - r * 1.15f, cx + r * 0.15f to cy - r * 0.76f)))
+                    strokes.add(circlePath(cx - r * 0.24f, cy - r * 0.26f, r * 0.08f))
+                    strokes.add(circlePath(cx + r * 0.24f, cy - r * 0.26f, r * 0.08f))
+                    strokes.add(polyPath(listOf(cx - r * 0.08f to cy - r * 0.06f, cx + r * 0.08f to cy - r * 0.06f, cx to cy + r * 0.04f, cx - r * 0.08f to cy - r * 0.06f)))
+                    strokes.add(polyPath(listOf(cx - r * 0.85f to cy - r * 0.10f, cx - r * 0.35f to cy - r * 0.04f)))
+                    strokes.add(polyPath(listOf(cx - r * 0.85f to cy + r * 0.08f, cx - r * 0.35f to cy + r * 0.05f)))
+                    strokes.add(polyPath(listOf(cx + r * 0.85f to cy - r * 0.10f, cx + r * 0.35f to cy - r * 0.04f)))
+                    strokes.add(polyPath(listOf(cx + r * 0.85f to cy + r * 0.08f, cx + r * 0.35f to cy + r * 0.05f)))
+                    // Туловище и хвост
+                    strokes.add(polyPath(listOf(cx - r * 0.38f to cy + r * 0.45f, cx - r * 0.55f to cy + r * 1.15f, cx + r * 0.55f to cy + r * 1.15f, cx + r * 0.38f to cy + r * 0.45f)))
+                    strokes.add(polyPath(listOf(cx + r * 0.52f to cy + r * 1.05f, cx + r * 0.95f to cy + r * 0.85f, cx + r * 1.05f to cy + r * 0.45f)))
+                }
+                "flower" -> {
+                    strokes.add(circlePath(cx, cy, r * 0.25f))
+                    for (k in 0 until 6) {
+                        val ang = Math.toRadians((k * 60).toDouble())
+                        strokes.add(circlePath(cx + (r * 0.52f * cos(ang)).toFloat(), cy + (r * 0.52f * sin(ang)).toFloat(), r * 0.28f))
+                    }
+                    strokes.add(polyPath(listOf(cx to cy + r * 0.25f, cx to cy + r * 1.25f)))
+                    strokes.add(polyPath(listOf(cx to cy + r * 0.85f, cx + r * 0.35f to cy + r * 0.65f, cx + r * 0.15f to cy + r * 0.92f)))
+                }
+                "tree" -> {
+                    strokes.add(polyPath(listOf(cx to cy - r * 1.0f, cx - r * 0.6f to cy - r * 0.2f, cx + r * 0.6f to cy - r * 0.2f, cx to cy - r * 1.0f)))
+                    strokes.add(polyPath(listOf(cx to cy - r * 0.45f, cx - r * 0.85f to cy + r * 0.45f, cx + r * 0.85f to cy + r * 0.45f, cx to cy - r * 0.45f)))
+                    strokes.add(polyPath(listOf(cx - r * 0.18f to cy + r * 0.45f, cx - r * 0.18f to cy + r * 1.0f, cx + r * 0.18f to cy + r * 1.0f, cx + r * 0.18f to cy + r * 0.45f)))
+                }
+                "crown" -> {
+                    strokes.add(polyPath(listOf(cx - r * 0.85f to cy + r * 0.45f, cx - r * 0.85f to cy - r * 0.45f, cx - r * 0.4f to cy, cx to cy - r * 0.65f, cx + r * 0.4f to cy, cx + r * 0.85f to cy - r * 0.45f, cx + r * 0.85f to cy + r * 0.45f, cx - r * 0.85f to cy + r * 0.45f)))
+                }
                 "heart" -> {
                     val p = Path()
-                    for (i in 0..60) {
-                        val t = (i / 60f) * (2f * Math.PI.toFloat())
-                        val hx = 16f * sin(t) * sin(t) * sin(t)
-                        val hy = -(13f * cos(t) - 5f * cos(2 * t) - 2f * cos(3 * t) - cos(4 * t))
-                        val sx = cx + hx * (r / 18f)
-                        val sy = cy + hy * (r / 18f)
-                        if (i == 0) p.moveTo(sx, sy) else p.lineTo(sx, sy)
+                    for (t in 0..360 step 8) {
+                        val rad = Math.toRadians(t.toDouble())
+                        val hx = 16.0 * Math.pow(sin(rad), 3.0)
+                        val hy = -(13.0 * cos(rad) - 5.0 * cos(2 * rad) - 2.0 * cos(3 * rad) - cos(4 * rad))
+                        val px = cx + (hx / 16.0f).toFloat() * r
+                        val py = cy + (hy / 16.0f).toFloat() * r
+                        if (t == 0) p.moveTo(px, py) else p.lineTo(px, py)
                     }
                     strokes.add(p)
                 }
                 "star" -> {
-                    val p = Path()
-                    val outer = r
-                    val inner = r * 0.42f
+                    val pts = mutableListOf<Pair<Float, Float>>()
                     for (i in 0..10) {
-                        val rad = if (i % 2 == 0) outer else inner
                         val angle = Math.toRadians((i * 36 - 90).toDouble())
-                        val sx = cx + (rad * cos(angle)).toFloat()
-                        val sy = cy + (rad * sin(angle)).toFloat()
-                        if (i == 0) p.moveTo(sx, sy) else p.lineTo(sx, sy)
+                        val rad = if (i % 2 == 0) r else r * 0.42f
+                        pts.add(Pair(cx + (rad * cos(angle)).toFloat(), cy + (rad * sin(angle)).toFloat()))
                     }
-                    strokes.add(p)
+                    strokes.add(polyPath(pts))
                 }
+                "circle" -> strokes.add(circlePath(cx, cy, r))
                 else -> {
-                    // Смайлик (круг + 2 глаза + улыбка)
-                    val circle = Path()
-                    for (i in 0..36) {
-                        val a = Math.toRadians((i * 10).toDouble())
-                        val sx = cx + (r * cos(a)).toFloat()
-                        val sy = cy + (r * sin(a)).toFloat()
-                        if (i == 0) circle.moveTo(sx, sy) else circle.lineTo(sx, sy)
-                    }
-                    strokes.add(circle)
-
-                    val eyeL = Path().apply {
-                        moveTo(cx - r * 0.35f, cy - r * 0.3f)
-                        lineTo(cx - r * 0.35f, cy - r * 0.1f)
-                    }
-                    val eyeR = Path().apply {
-                        moveTo(cx + r * 0.35f, cy - r * 0.3f)
-                        lineTo(cx + r * 0.35f, cy - r * 0.1f)
-                    }
+                    strokes.add(circlePath(cx, cy, r))
+                    strokes.add(circlePath(cx - r * 0.35f, cy - r * 0.25f, r * 0.1f))
+                    strokes.add(circlePath(cx + r * 0.35f, cy - r * 0.25f, r * 0.1f))
                     val smile = Path()
-                    for (i in 0..18) {
-                        val a = Math.toRadians((20 + i * 7.8))
-                        val sx = cx + (r * 0.55f * cos(a)).toFloat()
-                        val sy = cy + (r * 0.55f * sin(a)).toFloat()
-                        if (i == 0) smile.moveTo(sx, sy) else smile.lineTo(sx, sy)
+                    for (deg in 20..160 step 10) {
+                        val rad = Math.toRadians(deg.toDouble())
+                        val px = cx + (r * 0.52f * cos(rad)).toFloat()
+                        val py = cy + (r * 0.48f * sin(rad)).toFloat()
+                        if (deg == 20) smile.moveTo(px, py) else smile.lineTo(px, py)
                     }
-                    strokes.add(eyeL)
-                    strokes.add(eyeR)
                     strokes.add(smile)
                 }
             }
         }
 
-        var delay = 0L
-        val builder = GestureDescription.Builder()
-        for (path in strokes) {
-            builder.addStroke(GestureDescription.StrokeDescription(path, delay, 450))
-            delay += 500L
+        if (strokes.isEmpty()) return
+        // Рисуем строго по ОДНОМУ штриху последовательно, чтобы рисовалки не путали это с мультитач-зумом!
+        dispatchStrokesSequentially(strokes, 0)
+    }
+
+    private fun dispatchStrokesSequentially(strokes: List<Path>, idx: Int) {
+        if (idx >= strokes.size) return
+        val strokeDur = 520L
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(strokes[idx], 0, strokeDur))
+            .build()
+        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                handler.postDelayed({ dispatchStrokesSequentially(strokes, idx + 1) }, 90L)
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                handler.postDelayed({ dispatchStrokesSequentially(strokes, idx + 1) }, 120L)
+            }
+        }, handler)
+        if (!ok) {
+            handler.postDelayed({ dispatchStrokesSequentially(strokes, idx + 1) }, strokeDur + 120L)
         }
-        dispatchGesture(builder.build(), null, null)
+    }
+
+    private fun circlePath(cx: Float, cy: Float, r: Float): Path {
+        val p = Path()
+        for (deg in 0..360 step 15) {
+            val rad = Math.toRadians(deg.toDouble())
+            val px = cx + (r * cos(rad)).toFloat()
+            val py = cy + (r * sin(rad)).toFloat()
+            if (deg == 0) p.moveTo(px, py) else p.lineTo(px, py)
+        }
+        return p
+    }
+
+    private fun polyPath(pts: List<Pair<Float, Float>>): Path {
+        val p = Path()
+        if (pts.isEmpty()) return p
+        p.moveTo(pts[0].first, pts[0].second)
+        for (i in 1 until pts.size) {
+            p.lineTo(pts[i].first, pts[i].second)
+        }
+        return p
     }
 }
