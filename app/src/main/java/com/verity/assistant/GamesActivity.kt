@@ -24,13 +24,19 @@ class GamesActivity : AppCompatActivity() {
     // Tic-Tac-Toe state
     private val tttBoard = Array(9) { "" }
     private var tttOver = false
+    private var tttThinking = false
     private var tttWins = 0
     private var tttLosses = 0
     private val tttCells = arrayOfNulls<Button>(9)
 
-    // RPS state
+    // RPS state (3-second countdown, Verity picks blindly at round start & reveals after 3s)
     private var rpsPlayer = 0
     private var rpsVerity = 0
+    private var rpsRoundActive = false
+    private var rpsTimeLeft = 3
+    private var rpsPlayerChoice = -1
+    private var rpsVerityChoice = -1
+    private var rpsTimerRunnable: Runnable? = null
 
     // Catch Verity state
     private var catchScore = 0
@@ -52,7 +58,6 @@ class GamesActivity : AppCompatActivity() {
             setPadding((16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt(), (16 * d).toInt())
         }
 
-        // Top bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -79,7 +84,6 @@ class GamesActivity : AppCompatActivity() {
         topBar.addView(title)
         root.addView(topBar)
 
-        // Verity reaction banner
         val banner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -104,7 +108,6 @@ class GamesActivity : AppCompatActivity() {
         banner.addView(verityComment)
         root.addView(banner)
 
-        // Tabs
         val tabsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -131,6 +134,8 @@ class GamesActivity : AppCompatActivity() {
                 }
                 setOnClickListener {
                     stopCatchGame()
+                    stopRpsTimer()
+                    tttThinking = false
                     activeTab = idx
                     updateTabs()
                     renderActiveGame()
@@ -168,7 +173,7 @@ class GamesActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== 1. КРЕСТИКИ-НОЛИКИ ====================
+    // ==================== 1. КРЕСТИКИ-НОЛИКИ (С ЗАДЕРЖКОЙ РАЗДУМИЙ) ====================
     private fun renderTicTacToe() {
         val d = resources.displayMetrics.density
         val card = LinearLayout(this).apply {
@@ -204,13 +209,13 @@ class GamesActivity : AppCompatActivity() {
                         setMargins((4 * d).toInt(), (4 * d).toInt(), (4 * d).toInt(), (4 * d).toInt())
                     }
                     setOnClickListener {
-                        if (tttOver || tttBoard[idx].isNotEmpty()) return@setOnClickListener
+                        if (tttOver || tttThinking || tttBoard[idx].isNotEmpty()) return@setOnClickListener
                         tttBoard[idx] = "X"
                         refreshTttCells(scoreTv)
                         if (checkTttWinner("X")) {
                             tttOver = true
                             tttWins++
-                            scoreTv.text = "Ты (X): $tttWins   •   Верити (O): $tttLosses"
+                            refreshTttCells(scoreTv)
                             say("Ого, ты победил! Красивая партия! 🎉")
                             return@setOnClickListener
                         }
@@ -219,23 +224,31 @@ class GamesActivity : AppCompatActivity() {
                             say("Ничья! Никто не уступил 🤝")
                             return@setOnClickListener
                         }
-                        // Ход Верити (умный: победа -> блок -> центр -> угол)
-                        val move = pickVerityTttMove()
-                        if (move >= 0) {
-                            tttBoard[move] = "O"
-                            refreshTttCells(scoreTv)
-                            if (checkTttWinner("O")) {
-                                tttOver = true
-                                tttLosses++
-                                scoreTv.text = "Ты (X): $tttWins   •   Верити (O): $tttLosses"
-                                say("Ха! Моя взяла! Реванш? 😎")
-                            } else if (tttBoard.none { it.isEmpty() }) {
-                                tttOver = true
-                                say("Ничья! Давай ещё разок 🤝")
-                            } else {
-                                say("Твой ход! Думай внимательно 👀")
+                        tttThinking = true
+                        verityComment.text = "Думаю над ходом... 🤔"
+                        handler.postDelayed({
+                            if (activeTab != 0 || tttOver) {
+                                tttThinking = false
+                                return@postDelayed
                             }
-                        }
+                            val move = pickVerityTttMove()
+                            if (move >= 0) {
+                                tttBoard[move] = "O"
+                                refreshTttCells(scoreTv)
+                                if (checkTttWinner("O")) {
+                                    tttOver = true
+                                    tttLosses++
+                                    refreshTttCells(scoreTv)
+                                    say("Ха! Моя взяла! Реванш? 😎")
+                                } else if (tttBoard.none { it.isEmpty() }) {
+                                    tttOver = true
+                                    say("Ничья! Давай ещё разок 🤝")
+                                } else {
+                                    say("Твой ход! Думай внимательно 👀")
+                                }
+                            }
+                            tttThinking = false
+                        }, 750L)
                     }
                 }
                 tttCells[idx] = cell
@@ -256,6 +269,7 @@ class GamesActivity : AppCompatActivity() {
                 topMargin = (16 * d).toInt()
             }
             setOnClickListener {
+                tttThinking = false
                 for (i in 0..8) tttBoard[i] = ""
                 tttOver = false
                 refreshTttCells(scoreTv)
@@ -313,21 +327,28 @@ class GamesActivity : AppCompatActivity() {
         return if (empty.isNotEmpty()) empty.random() else -1
     }
 
-    // ==================== 2. КАМЕНЬ-НОЖНИЦЫ-БУМАГА ====================
+    // ==================== 2. КАМЕНЬ-НОЖНИЦЫ-БУМАГА (ТАЙМЕР 3 СЕК) ====================
     private fun renderRps() {
         val d = resources.displayMetrics.density
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = roundRect("#161B27", 22f, "#283044", 1f)
-            setPadding((16 * d).toInt(), (20 * d).toInt(), (16 * d).toInt(), (20 * d).toInt())
+            setPadding((16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt(), (18 * d).toInt())
         }
         val scoreTv = TextView(this).apply {
             text = "Ты: $rpsPlayer   •   Верити: $rpsVerity"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD60A"))
-            setPadding(0, 0, 0, (18 * d).toInt())
+            setPadding(0, 0, 0, (6 * d).toInt())
+        }
+        val timerTv = TextView(this).apply {
+            text = "⏱️ Нажми «Раунд», у тебя будет 3 секунды!"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#67E8F9"))
+            setPadding(0, 0, 0, (14 * d).toInt())
         }
         val arenaTv = TextView(this).apply {
             text = "❓  vs  ❓"
@@ -335,17 +356,31 @@ class GamesActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             background = roundRect("#202738", 18f)
-            setPadding((20 * d).toInt(), (24 * d).toInt(), (20 * d).toInt(), (24 * d).toInt())
+            setPadding((20 * d).toInt(), (22 * d).toInt(), (20 * d).toInt(), (22 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = (18 * d).toInt()
+                bottomMargin = (14 * d).toInt()
             }
         }
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (14 * d).toInt()
+            }
         }
         val choices = listOf("🪨 Камень", "✂️ Ножницы", "📄 Бумага")
         val emojis = listOf("🪨", "✂️", "📄")
+        val choiceBtns = mutableListOf<Button>()
+        fun highlightChoice(sel: Int) {
+            choiceBtns.forEachIndexed { idx, btn ->
+                val isSel = idx == sel
+                btn.background = roundRect(
+                    if (isSel) "#2B3B5E" else "#242C40",
+                    14f,
+                    if (isSel) "#FFD60A" else "#3A4663",
+                    if (isSel) 2f else 1f
+                )
+            }
+        }
         choices.forEachIndexed { idx, label ->
             val b = Button(this).apply {
                 text = label
@@ -357,30 +392,96 @@ class GamesActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx < 2) rightMargin = (8 * d).toInt()
                 }
-                setPadding(6, (16 * d).toInt(), 6, (16 * d).toInt())
+                setPadding(6, (15 * d).toInt(), 6, (15 * d).toInt())
                 setOnClickListener {
-                    val v = Random.nextInt(3)
-                    arenaTv.text = "${emojis[idx]}  vs  ${emojis[v]}"
-                    when {
-                        idx == v -> say("Ничья! Мы подумали одинаково 😄")
-                        (idx == 0 && v == 1) || (idx == 1 && v == 2) || (idx == 2 && v == 0) -> {
-                            rpsPlayer++
-                            say("Ты победил! В следующий раз я тебя перехитрю 😉")
-                        }
-                        else -> {
-                            rpsVerity++
-                            say("Моя победа! Не зевай! ⚡")
-                        }
+                    if (!rpsRoundActive) {
+                        say("Сначала нажми «▶️ Раунд (3 сек)»!")
+                        return@setOnClickListener
                     }
-                    scoreTv.text = "Ты: $rpsPlayer   •   Верити: $rpsVerity"
+                    rpsPlayerChoice = idx
+                    highlightChoice(idx)
+                    arenaTv.text = "${emojis[idx]}  vs  🔒"
+                    say("Выбор принят! Ждём окончания 3 секунд... ⏱️")
                 }
             }
+            choiceBtns.add(b)
             btnRow.addView(b)
         }
+
+        val startRoundBtn = Button(this).apply {
+            text = "▶️ Раунд (3 сек)"
+            textSize = 14f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#12141A"))
+            background = roundRect("#FFD60A", 14f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setOnClickListener {
+                stopRpsTimer()
+                rpsRoundActive = true
+                rpsTimeLeft = 3
+                rpsPlayerChoice = -1
+                // Верити выбирает вслепую ДО того, как выберет игрок!
+                rpsVerityChoice = Random.nextInt(3)
+                highlightChoice(-1)
+                arenaTv.text = "❓  vs  🔒"
+                timerTv.text = "⏱️ Осталось: 3 сек!"
+                timerTv.setTextColor(Color.parseColor("#34D399"))
+                say("Я уже загадала! У тебя 3 секунды выбрать ⏱️")
+                rpsTimerRunnable = object : Runnable {
+                    override fun run() {
+                        if (!rpsRoundActive) return
+                        rpsTimeLeft--
+                        if (rpsTimeLeft <= 0) {
+                            rpsRoundActive = false
+                            val v = rpsVerityChoice
+                            val p = rpsPlayerChoice
+                            if (p < 0) {
+                                rpsVerity++
+                                arenaTv.text = "⌛  vs  ${emojis[v]}"
+                                timerTv.text = "⏰ Время вышло!"
+                                timerTv.setTextColor(Color.parseColor("#FB7185"))
+                                say("Время вышло — ты не успел! Я выбрала ${emojis[v]} 😎")
+                            } else {
+                                arenaTv.text = "${emojis[p]}  vs  ${emojis[v]}"
+                                timerTv.text = "⏱️ Стоп! Вскрываемся!"
+                                timerTv.setTextColor(Color.parseColor("#FFD60A"))
+                                when {
+                                    p == v -> say("Ничья! Мы оба выбрали ${emojis[v]} 😄")
+                                    (p == 0 && v == 1) || (p == 1 && v == 2) || (p == 2 && v == 0) -> {
+                                        rpsPlayer++
+                                        say("Ты победил! Я ставила на ${emojis[v]} 😉")
+                                    }
+                                    else -> {
+                                        rpsVerity++
+                                        say("Моя победа! Я загадала ${emojis[v]} ⚡")
+                                    }
+                                }
+                            }
+                            scoreTv.text = "Ты: $rpsPlayer   •   Верити: $rpsVerity"
+                        } else {
+                            timerTv.text = "⏱️ Осталось: $rpsTimeLeft сек!"
+                            if (rpsTimeLeft == 1) timerTv.setTextColor(Color.parseColor("#FB7185"))
+                            handler.postDelayed(this, 1000L)
+                        }
+                    }
+                }
+                handler.postDelayed(rpsTimerRunnable!!, 1000L)
+            }
+        }
+
         card.addView(scoreTv)
+        card.addView(timerTv)
         card.addView(arenaTv)
         card.addView(btnRow)
+        card.addView(startRoundBtn)
         contentFrame.addView(card)
+    }
+
+    private fun stopRpsTimer() {
+        rpsRoundActive = false
+        rpsTimerRunnable?.let { handler.removeCallbacks(it) }
+        rpsTimerRunnable = null
     }
 
     // ==================== 3. ПОЙМАЙ ВЕРИТИ (РЕАКЦИЯ 20 СЕК) ====================
@@ -405,7 +506,7 @@ class GamesActivity : AppCompatActivity() {
         }
         val target = ImageView(this).apply {
             setImageResource(R.drawable.verity_mascot)
-            val sz = (62 * d).toInt()
+            val sz = (64 * d).toInt()
             layoutParams = FrameLayout.LayoutParams(sz, sz)
             visibility = View.INVISIBLE
         }
@@ -494,6 +595,7 @@ class GamesActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         stopCatchGame()
+        stopRpsTimer()
         handler.removeCallbacksAndMessages(null)
     }
 }
