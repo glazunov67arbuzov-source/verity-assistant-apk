@@ -198,7 +198,7 @@ class MainActivity : AppCompatActivity() {
         container.addView(gamesCard)
 
         // ==================== ИНСТРУМЕНТЫ ====================
-        val toolsCard = makeSectionCard("⚡  Конспекты и Виджеты")
+        val notesWidgetCard = makeSectionCard("⚡  Конспекты и Виджеты")
         val tRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -209,8 +209,8 @@ class MainActivity : AppCompatActivity() {
         tRow1.addView(makeGridTile("📱", "Виджеты", "3 размера Duolingo", "#20283B", "#FDE68A") {
             openWidgetInfoDialog()
         })
-        toolsCard.addView(tRow1)
-        container.addView(toolsCard)
+        notesWidgetCard.addView(tRow1)
+        container.addView(notesWidgetCard)
 
 
         // ==================== НАСТРОЙКИ ПОВЕДЕНИЯ ====================
