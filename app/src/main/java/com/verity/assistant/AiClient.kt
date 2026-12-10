@@ -141,7 +141,7 @@ object AiClient {
         screenshotBase64: String?
     ): Pair<String, String> {
         if (apiKey.isBlank()) return "Конспект" to "Укажи API-ключ в настройках!"
-        val sys = "Сделай краткий умный конспект содержимого экрана на русском (3-5 коротких пунктов). Верни СТРОГО JSON: {"title":"короткий заголовок","summary":"пункты конспекта"}"
+        val sys = "Сделай краткий умный конспект содержимого экрана на русском (3-5 коротких пунктов). Верни СТРОГО JSON: {\"title\":\"короткий заголовок\",\"summary\":\"пункты конспекта\"}"
         val raw = try {
             dispatchRequest(provider, model, apiKey, sys, "Экран:\n$screenSummary", screenshotBase64)
         } catch (e: Exception) {
