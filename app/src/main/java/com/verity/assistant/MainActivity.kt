@@ -416,7 +416,7 @@ class MainActivity : AppCompatActivity() {
     private fun openAllSettingsDialog() {
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         val d = resources.displayMetrics.density
-        val curMood = MoodManager.getMood(this)
+        val curTheme = MoodManager.getThemeColor(this)
 
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply {
@@ -513,7 +513,7 @@ class MainActivity : AppCompatActivity() {
     private fun openRemindersDialog() {
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         val d = resources.displayMetrics.density
-        val curMood = MoodManager.getMood(this)
+        val curTheme = MoodManager.getThemeColor(this)
 
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply {
