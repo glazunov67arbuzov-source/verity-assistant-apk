@@ -35,8 +35,11 @@ import kotlin.math.sin
 class FloatingVerityService : Service() {
 
     companion object {
-        const val MAX_AGENT_STEPS = 10
+        const val MAX_AGENT_STEPS = 20
         const val ACTION_ASK_VOICE = "com.verity.assistant.ACTION_ASK_VOICE"
+        const val ACTION_CHESS_EVENT = "com.verity.assistant.ACTION_CHESS_EVENT"
+        const val ACTION_THEME_CHANGED = "com.verity.assistant.ACTION_THEME_CHANGED"
+        const val ACTION_RETURN_FROM_CHAT = "com.verity.assistant.ACTION_RETURN_FROM_CHAT"
 
         @Volatile
         var isRunning = false
@@ -81,17 +84,122 @@ class FloatingVerityService : Service() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var lowBatteryWarned = false
+    private var isReminderAlarmActive = false
+    private var activeAlarmText = ""
+    private var savedMusicVolume = -1
+    private var alarmShoutRunnable: Runnable? = null
+    @Volatile private var isAutoChatReplyActive = false
+    @Volatile private var isSpriteLeftInChat = false
+    private var pinnedChatSender = ""
+    private var pinnedChatAppPkg = ""
+    private var pinnedChatTopic = ""
+    private val pinnedChatHistory = mutableListOf<String>()
+
+    private val pinnedVisibilityRunnable = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            if (isSpriteLeftInChat && ::mascotView.isInitialized) {
+                val activePkg = VerityAccessibilityService.instance?.getActivePackageName().orEmpty()
+                val inPinnedChat = pinnedChatAppPkg.isNotBlank() && activePkg == pinnedChatAppPkg
+                val desiredVis = if (inPinnedChat) View.VISIBLE else View.GONE
+                if (mascotView.visibility != desiredVis) {
+                    mascotView.visibility = desiredVis
+                    if (desiredVis == View.GONE) {
+                        closeMenu()
+                        hideSpeechBubble()
+                    }
+                }
+            } else if (::mascotView.isInitialized && mascotView.visibility != View.VISIBLE) {
+                mascotView.visibility = View.VISIBLE
+            }
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    private val reminderTickerRunnable = object : Runnable {
+        override fun run() {
+            checkDueReminders()
+            handler.postDelayed(this, 5000L)
+        }
+    }
 
     private val notifReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != VerityNotificationListener.ACTION_INCOMING_MSG) return
-            if (!notifReadEnabled) return
+            val action = intent?.action ?: return
+            if (action == ACTION_RETURN_FROM_CHAT) {
+                isSpriteLeftInChat = false
+                getSharedPreferences("verity_prefs", MODE_PRIVATE).edit()
+                    .putBoolean("pinned_chat_sprite_hidden", false)
+                    .apply()
+                if (::mascotView.isInitialized) {
+                    mascotView.visibility = View.VISIBLE
+                }
+                speak("Я вернулся! Напиши «стоп», чтобы перестал отвечать в чате.", 3600L)
+                return
+            }
+            if (action == ACTION_THEME_CHANGED) {
+                val mood = MoodManager.getMood(this@FloatingVerityService)
+                if (::mascotView.isInitialized) {
+                    mascotView.setImageResource(MoodManager.getIdleDrawable(mood))
+                }
+                if (menuView != null) {
+                    closeMenu()
+                    toggleMenu()
+                }
+                return
+            }
+            if (action == ACTION_CHESS_EVENT) {
+                val say = intent.getStringExtra("say").orEmpty()
+                if (say.isNotBlank() && isRunning) {
+                    animateMascotTo(mascotParams.x, (mascotParams.y - 35).coerceAtLeast(30))
+                    speak(say, 3600L)
+                }
+                return
+            }
+            if (action != VerityNotificationListener.ACTION_INCOMING_MSG) return
             val sender = intent.getStringExtra("sender").orEmpty()
             val app = intent.getStringExtra("app").orEmpty()
             val text = intent.getStringExtra("text").orEmpty()
             val hasQuestion = intent.getBooleanExtra("has_question", false)
             if (sender.isBlank() || text.isBlank()) return
             lastNotifSender = sender
+
+            if (isAutoChatReplyActive) {
+                if (text.trim().lowercase(Locale.getDefault()) == "стоп" || text.trim().lowercase(Locale.getDefault()) == "stop") {
+                    isAutoChatReplyActive = false
+                    isChatDialogueActive = false
+                    if (!isSpriteLeftInChat) speak("Окей, замолкаю в чате!", 3000L)
+                    return
+                }
+                val matchSender = pinnedChatSender.isBlank() ||
+                    sender.contains(pinnedChatSender, ignoreCase = true) ||
+                    pinnedChatSender.contains(sender, ignoreCase = true)
+                if (matchSender) {
+                    val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+                    val provider = prefs.getString("ai_provider", "Gemini") ?: "Gemini"
+                    val model = prefs.getString("ai_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
+                    val apiKey = prefs.getString("ai_key", "") ?: ""
+                    if (apiKey.isNotBlank()) {
+                        thread {
+                            val (reply, stop) = AiClient.askChatDialogueReply(
+                                provider, model, apiKey, pinnedChatTopic, "$sender: $text", pinnedChatHistory
+                            )
+                            if (reply.isNotBlank() && !stop && isAutoChatReplyActive) {
+                                val sent = VerityNotificationListener.replyToSender(sender, reply)
+                                if (sent) {
+                                    pinnedChatHistory.add(reply)
+                                    if (pinnedChatHistory.size > 12) pinnedChatHistory.removeAt(0)
+                                }
+                            } else if (stop) {
+                                isAutoChatReplyActive = false
+                            }
+                        }
+                    }
+                    return
+                }
+            }
+
+            if (!notifReadEnabled) return
             val msg = if (hasQuestion) {
                 "Сообщение в $app от $sender: «$text». Ответишь ему?"
             } else {
@@ -190,20 +298,28 @@ class FloatingVerityService : Service() {
 
         windowManager.addView(mascotView, mascotParams)
 
+        val filter = IntentFilter().apply {
+            addAction(VerityNotificationListener.ACTION_INCOMING_MSG)
+            addAction(ACTION_CHESS_EVENT)
+            addAction(ACTION_THEME_CHANGED)
+            addAction(ACTION_RETURN_FROM_CHAT)
+        }
         ContextCompat.registerReceiver(
             this,
             notifReceiver,
-            IntentFilter(VerityNotificationListener.ACTION_INCOMING_MSG),
+            filter,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
         initTts()
         if (autoTalkEnabled) {
-            speak("Привет! Я Верити — умею до 10 шагов, рисовать, читать чаты и играть в шахматы!", 3800L)
+            speak("Привет! Я Верити 4.5 — стекло, напоминания, до 20 шагов и шахматы!", 3800L)
         }
         handler.postDelayed(idleTalkRunnable, 35000L)
         handler.postDelayed(screenReactionRunnable, 40000L)
         handler.postDelayed(batteryMonitorRunnable, 15000L)
+        handler.postDelayed(reminderTickerRunnable, 3000L)
+        handler.postDelayed(pinnedVisibilityRunnable, 1200L)
         VerityWidgetHelper.updateAllWidgets(this)
     }
 
@@ -269,6 +385,10 @@ class FloatingVerityService : Service() {
             }
             MotionEvent.ACTION_UP -> {
                 if (!isDragging) {
+                    if (isReminderAlarmActive) {
+                        stopLoudReminderAlarm()
+                        return true
+                    }
                     if (autoTalkEnabled) {
                         speak(tapPhrases.random())
                     }
@@ -517,10 +637,16 @@ class FloatingVerityService : Service() {
 
     private fun showSpeechBubble(text: String, durationMs: Long = 4000L) {
         hideSpeechBubble()
-        val bg = GradientDrawable().apply {
-            setColor(Color.parseColor("#1E222D"))
-            cornerRadius = 28f
-            setStroke(3, Color.parseColor("#FFD60A"))
+        val d = resources.displayMetrics.density
+        val curMood = MoodManager.getMood(this)
+        val bg = if (isReminderAlarmActive) {
+            GradientDrawable().apply {
+                setColor(Color.parseColor("#EA7F1D1D"))
+                cornerRadius = 20f * d
+                setStroke((1.5f * d).toInt().coerceAtLeast(2), Color.WHITE)
+            }
+        } else {
+            MoodManager.makeGlassCard(curMood, d, 20f)
         }
         val bubble = TextView(this).apply {
             this.text = text
@@ -565,34 +691,34 @@ class FloatingVerityService : Service() {
         }
 
         val density = resources.displayMetrics.density
+        val curMood = MoodManager.getMood(this)
         val bg = GradientDrawable().apply {
-            setColor(Color.parseColor("#F2131722"))
-            cornerRadius = 22f * density
-            setStroke((1.5f * density).toInt().coerceAtLeast(2), Color.parseColor("#55FFD60A"))
+            setColor(Color.parseColor(MoodManager.getGlassMenuBgHex(curMood)))
+            cornerRadius = 24f * density
+            setStroke((1.3f * density).toInt().coerceAtLeast(2), Color.parseColor(MoodManager.getGlassStrokeHex(curMood)))
         }
 
         val menu = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = bg
-            setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (12 * density).toInt())
+            setPadding((14 * density).toInt(), (12 * density).toInt(), (14 * density).toInt(), (14 * density).toInt())
         }
 
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val curMood = MoodManager.getMood(this)
         val title = TextView(this).apply {
-            text = "✨ Верити 4.0 • ${MoodManager.getLabel(curMood)}"
+            text = "✨ Верити 4.5 • ${MoodManager.getLabel(curMood)}"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor(MoodManager.getColorHex(curMood)))
+            setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val closeBtn = TextView(this).apply {
             text = "✕"
-            textSize = 15f
-            setTextColor(Color.parseColor("#9AA3B2"))
+            textSize = 16f
+            setTextColor(Color.parseColor("#CBD5E1"))
             setPadding(12, 4, 8, 4)
             setOnClickListener { closeMenu() }
         }
@@ -603,29 +729,24 @@ class FloatingVerityService : Service() {
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
+            setPadding(0, (10 * density).toInt(), 0, (10 * density).toInt())
         }
         val aiInput = EditText(this).apply {
-            hint = "Спроси, «нарисуй дом», «ответь Ване...»"
-            textSize = 12f
+            hint = "Напиши команду..."
+            textSize = 12.5f
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#8A93A5"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#232836"))
-                cornerRadius = 22f
-            }
-            setPadding(18, 14, 18, 14)
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            background = MoodManager.makeGlassButton(curMood, density, 16f)
+            setPadding((12 * density).toInt(), (9 * density).toInt(), (12 * density).toInt(), (9 * density).toInt())
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val micBtn = Button(this).apply {
             text = "🎙️"
             textSize = 13f
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#2A3040"))
-                cornerRadius = 22f
-            }
+            setTextColor(Color.WHITE)
+            background = MoodManager.makeGlassButton(curMood, density, 16f)
             layoutParams = LinearLayout.LayoutParams((38 * density).toInt(), (38 * density).toInt()).apply {
-                leftMargin = (5 * density).toInt()
+                leftMargin = (6 * density).toInt()
             }
             setOnClickListener {
                 closeMenu()
@@ -634,14 +755,11 @@ class FloatingVerityService : Service() {
         }
         val sendBtn = Button(this).apply {
             text = "➤"
-            textSize = 13f
-            setTextColor(Color.parseColor("#12141A"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FFD60A"))
-                cornerRadius = 22f
-            }
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            background = MoodManager.makeGlassButton(curMood, density, 16f, highlight = true)
             layoutParams = LinearLayout.LayoutParams((38 * density).toInt(), (38 * density).toInt()).apply {
-                leftMargin = (5 * density).toInt()
+                leftMargin = (6 * density).toInt()
             }
             setOnClickListener {
                 val query = aiInput.text.toString().trim()
@@ -658,19 +776,13 @@ class FloatingVerityService : Service() {
         menu.addView(inputRow)
 
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(makeChip(if (torchOn) "🔦 Вкл" else "🔦 Свет") { toggleFlashlight(); closeMenu() })
-        row1.addView(makeChip("🔋 Статус") {
-            val now = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            speak("Время $now. ${getDeviceTelemetry()}", 5500L)
+        row1.addView(makeChip("👁️ Экран") {
             closeMenu()
+            handleAiCommand("Помоги с задачей на экране")
         })
-        row1.addView(makeChip(if (autoTalkEnabled) "💬 Болтает" else "💬 Тихо") {
-            autoTalkEnabled = !autoTalkEnabled
-            getSharedPreferences("verity_prefs", MODE_PRIVATE).edit()
-                .putBoolean("auto_talk_enabled", autoTalkEnabled)
-                .apply()
-            speak(if (autoTalkEnabled) "Буду болтать!" else "Окей, теперь отвечаю только по делу 🤐", 2600L)
+        row1.addView(makeChip("🎨 Рисовать") {
             closeMenu()
+            handleAiCommand("Нарисуй красивый рисунок")
         })
         menu.addView(row1)
 
@@ -678,17 +790,13 @@ class FloatingVerityService : Service() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, (6 * density).toInt(), 0, 0)
         }
-        row2.addView(makeChip("♟️ Шахматы") {
-            startActivity(Intent(this, ChessActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        row2.addView(makeChip("🎮 Игры") {
+            startActivity(Intent(this, GamesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             closeMenu()
         })
-        row2.addView(makeChip("🔍 Поиск") {
+        row2.addView(makeChip("⏰ Напомнить") {
             closeMenu()
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        })
-        row2.addView(makeChip("⚙️ Настр.") {
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            closeMenu()
+            startActivity(Intent(this, MainActivity::class.java).putExtra("open_reminders", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
         menu.addView(row2)
 
@@ -696,17 +804,13 @@ class FloatingVerityService : Service() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, (6 * density).toInt(), 0, 0)
         }
-        row3.addView(makeChip("🎮 Игры", "#67E8F9") {
-            startActivity(Intent(this, GamesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        row3.addView(makeChip("⚡ Сценарии") {
             closeMenu()
+            runScenario("morning")
         })
-        row3.addView(makeChip("📝 Конспект", "#A7F3D0") {
+        row3.addView(makeChip("⚙️ Настройки") {
+            startActivity(Intent(this, MainActivity::class.java).putExtra("open_settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             closeMenu()
-            handleAiCommand("Сделай конспект экрана")
-        })
-        row3.addView(makeChip("🎓 Помощь", "#FDE68A") {
-            closeMenu()
-            handleAiCommand("Помоги с задачей на экране")
         })
         menu.addView(row3)
 
@@ -714,20 +818,25 @@ class FloatingVerityService : Service() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, (6 * density).toInt(), 0, 0)
         }
-        row4.addView(makeChip("🌐 Перевод") {
+        row4.addView(makeChip(if (torchOn) "🔦 Вкл" else "🔦 Свет") { toggleFlashlight(); closeMenu() })
+        row4.addView(makeChip(if (autoTalkEnabled) "💬 Болтает" else "💬 Тихо") {
+            autoTalkEnabled = !autoTalkEnabled
+            getSharedPreferences("verity_prefs", MODE_PRIVATE).edit()
+                .putBoolean("auto_talk_enabled", autoTalkEnabled)
+                .apply()
+            speak(if (autoTalkEnabled) "Буду болтать!" else "Окей, отвечаю только по делу", 2400L)
             closeMenu()
-            handleAiCommand("Переведи весь текст с текущего экрана на русский")
         })
-        row4.addView(makeChip("❌ Убрать", "#FF5C77") { stopSelf() })
+        row4.addView(makeChip("❌ Убрать", "#FCA5A5") { stopSelf() })
         menu.addView(row4)
 
-        val menuW = (264 * density).toInt()
+        val menuW = (272 * density).toInt()
         val dm = resources.displayMetrics
         val px = mascotParams.x.coerceIn(12, (dm.widthPixels - menuW - 12).coerceAtLeast(12))
-        val py = if (mascotParams.y + mascotParams.height + 420 < dm.heightPixels) {
+        val py = if (mascotParams.y + mascotParams.height + 440 < dm.heightPixels) {
             mascotParams.y + mascotParams.height + 12
         } else {
-            (mascotParams.y - 420).coerceAtLeast(40)
+            (mascotParams.y - 440).coerceAtLeast(40)
         }
 
         val params = WindowManager.LayoutParams(
@@ -746,18 +855,16 @@ class FloatingVerityService : Service() {
         windowManager.addView(menu, params)
     }
 
-    private fun makeChip(label: String, fgHex: String = "#F5F7FA", onClick: () -> Unit): Button {
+    private fun makeChip(label: String, fgHex: String = "#FFFFFF", onClick: () -> Unit): Button {
         val density = resources.displayMetrics.density
+        val curMood = MoodManager.getMood(this)
         return Button(this).apply {
             text = label
-            textSize = 11f
+            textSize = 11.5f
             isAllCaps = false
             setTextColor(Color.parseColor(fgHex))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#232836"))
-                cornerRadius = 22f
-            }
-            setPadding(6, 12, 6, 12)
+            background = MoodManager.makeGlassButton(curMood, density, 14f)
+            setPadding((6 * density).toInt(), (9 * density).toInt(), (6 * density).toInt(), (9 * density).toInt())
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = (3 * density).toInt()
                 rightMargin = (3 * density).toInt()
@@ -821,6 +928,38 @@ class FloatingVerityService : Service() {
             }
         }
 
+        if (MoodManager.isInsultText(ql)) {
+            MoodManager.setMood(this, MoodManager.MOOD_SAD)
+            mascotView.setImageResource(MoodManager.getIdleDrawable(MoodManager.MOOD_SAD))
+            speak("Обидно вообще-то... Я теперь грустный и не хочу тебе помогать 😢", 4500L)
+            return
+        }
+
+        if (MoodManager.getMood(this) == MoodManager.MOOD_SAD && !ql.contains("игр") && !ql.contains("напомни")) {
+            if ((0..9).random() < 5) {
+                val sulk = listOf(
+                    "Не буду отвечать... ты меня обидел 😢",
+                    "Мне грустно, сам разбирайся 😔",
+                    "Не хочу отвечать, сначала подбодри меня или поиграй со мной!"
+                )
+                speak(sulk.random(), 4000L)
+                return
+            }
+        }
+
+        // Точное время напоминания в формате ЧЧ:ММ (например: "напомни в 09:00 больница")
+        val clockMatch = Regex("""(\b\d{1,2}:\d{2}\b)""").find(ql)
+        if ((ql.contains("напомни") || ql.contains("будильник")) && clockMatch != null) {
+            val timeStr = clockMatch.groupValues[1].let {
+                val p = it.split(":")
+                "%02d:%02d".format(p[0].toIntOrNull()?.coerceIn(0, 23) ?: 9, p[1].toIntOrNull()?.coerceIn(0, 59) ?: 0)
+            }
+            val label = query.replace(Regex("(?i)(напомни|поставь|напоминание|будильник|в\s*\d{1,2}:\d{2}|\d{1,2}:\d{2}|:)"), "").trim().ifBlank { "Напоминание!" }
+            saveClockReminder(timeStr, label)
+            speak("⏰ Записала напоминание на $timeStr: «$label». В это время разбужу тебя на всю громкость!", 4500L)
+            return
+        }
+
         if (ql.contains("напомни") || ql.contains("таймер")) {
             val numMatch = Regex("(\\d+)").find(ql)
             if (numMatch != null) {
@@ -857,7 +996,18 @@ class FloatingVerityService : Service() {
             return
         }
 
+        if (ql.contains("останься в этом чате") || ql.contains("останься в чате") || (ql.contains("выйду") && (ql.contains("поговори") || ql.contains("пообщайся")))) {
+            enterStayInChatMode("", query)
+            return
+        }
+
         if (ql.contains("стоп") || ql.contains("хватит") || ql.contains("остановись")) {
+            isAutoChatReplyActive = false
+            isSpriteLeftInChat = false
+            getSharedPreferences("verity_prefs", MODE_PRIVATE).edit()
+                .putBoolean("pinned_chat_sprite_hidden", false)
+                .apply()
+            if (::mascotView.isInitialized) mascotView.visibility = View.VISIBLE
             var stopped = false
             if (autoScrollRunnable != null) {
                 stopAutoScroll()
@@ -933,7 +1083,8 @@ class FloatingVerityService : Service() {
         val sendRequest: (String?) -> Unit = { screenshotB64 ->
             thread {
                 val res = try {
-                    AiClient.ask(provider, model, apiKey, query, sysPrompt, screenSummary, screenshotB64, history, memoryText, MoodManager.getMood(this@FloatingVerityService))
+                    val freeDraw = prefs.getBoolean("ai_free_draw", false)
+                    AiClient.ask(provider, model, apiKey, query, sysPrompt, screenSummary, screenshotB64, history, memoryText, MoodManager.getMood(this@FloatingVerityService), freeDraw)
                 } catch (e: Exception) {
                     AiResult("Ошибка сети: ${e.message}", done = true)
                 }
@@ -1088,8 +1239,14 @@ class FloatingVerityService : Service() {
                 }
                 400L
             }
+            "stay_in_chat" -> {
+                val sender = act.optString("sender", "")
+                val topic = act.optString("topic", "")
+                handler.post { enterStayInChatMode(sender, topic) }
+                300L
+            }
             "chat_dialogue" -> {
-                val turns = act.optInt("max_turns", 10).coerceIn(1, 10)
+                val turns = act.optInt("max_turns", 10).coerceIn(1, 100)
                 val topic = act.optString("topic", "")
                 handler.post { startChatDialogueLoop(topic, turns) }
                 400L
@@ -1188,9 +1345,16 @@ class FloatingVerityService : Service() {
                 450L
             }
             "reminder" -> {
-                val secs = act.optLong("seconds", 60L).coerceIn(1L, 86400L)
+                val timeStr = act.optString("time", "").trim()
                 val txt = act.optString("text", "Напоминание!")
-                scheduleReminder(secs, txt)
+                if (timeStr.matches(Regex("\\d{1,2}:\\d{2}"))) {
+                    val p = timeStr.split(":")
+                    val normTime = "%02d:%02d".format(p[0].toIntOrNull()?.coerceIn(0, 23) ?: 9, p[1].toIntOrNull()?.coerceIn(0, 59) ?: 0)
+                    saveClockReminder(normTime, txt)
+                } else {
+                    val secs = act.optLong("seconds", 60L).coerceIn(1L, 86400L)
+                    scheduleReminder(secs, txt)
+                }
                 300L
             }
             "save_note" -> {
@@ -1286,6 +1450,21 @@ class FloatingVerityService : Service() {
         chatDialogueSessionId++
     }
 
+    private fun enterStayInChatMode(sender: String, topic: String) {
+        val acc = VerityAccessibilityService.instance
+        pinnedChatAppPkg = acc?.getActivePackageName().orEmpty()
+        pinnedChatSender = sender.ifBlank { lastNotifSender }
+        pinnedChatTopic = topic
+        pinnedChatHistory.clear()
+        isAutoChatReplyActive = true
+        isSpriteLeftInChat = true
+        getSharedPreferences("verity_prefs", MODE_PRIVATE).edit()
+            .putBoolean("pinned_chat_sprite_hidden", true)
+            .putString("pinned_chat_sender", pinnedChatSender)
+            .apply()
+        speak("Окей, остаюсь в этом чате! Можешь выходить — буду отвечать им сам. Чтобы вернуть меня, зайди в приложение и нажми на мой спрайт!", 5000L)
+    }
+
     private fun startChatDialogueLoop(topic: String, maxMessages: Int = 10) {
         val acc = VerityAccessibilityService.instance
         if (acc == null) {
@@ -1302,7 +1481,7 @@ class FloatingVerityService : Service() {
         chatDialogueSessionId++
         val sessionId = chatDialogueSessionId
         speak("Начинаю общение (до $maxMessages сообщений)! Скажи «стоп» чтобы остановить 💬", 3200L)
-        runChatDialogueTurn(sessionId, topic, 0, maxMessages.coerceIn(1, 10), mutableListOf())
+        runChatDialogueTurn(sessionId, topic, 0, maxMessages.coerceIn(1, 100), mutableListOf())
     }
 
     private fun runChatDialogueTurn(
@@ -1417,10 +1596,91 @@ class FloatingVerityService : Service() {
         speak("⏰ Поставила напоминание через $unit: «$text»", 3200L)
         handler.postDelayed({
             if (!isRunning) return@postDelayed
-            animateMascotTo(mascotParams.x, (mascotParams.y - 90).coerceAtLeast(60))
-            speak("⏰ Напоминание: $text!", 6500L)
-            Toast.makeText(this, "⏰ Верити: $text", Toast.LENGTH_LONG).show()
+            startLoudReminderAlarm(text)
         }, seconds * 1000L)
+    }
+
+    private fun saveClockReminder(timeStr: String, text: String) {
+        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val arr = try { JSONArray(prefs.getString("verity_reminders", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+        arr.put(
+            JSONObject()
+                .put("id", System.currentTimeMillis())
+                .put("time", timeStr)
+                .put("text", text)
+                .put("lastFiredDate", "")
+        )
+        prefs.edit().putString("verity_reminders", arr.toString()).apply()
+    }
+
+    private fun checkDueReminders() {
+        if (isReminderAlarmActive) return
+        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val raw = prefs.getString("verity_reminders", "[]") ?: "[]"
+        val arr = try { JSONArray(raw) } catch (_: Exception) { return }
+        if (arr.length() == 0) return
+
+        val nowCal = Calendar.getInstance()
+        val curHHMM = "%02d:%02d".format(nowCal.get(Calendar.HOUR_OF_DAY), nowCal.get(Calendar.MINUTE))
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(nowCal.time)
+
+        var changed = false
+        var dueText: String? = null
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val t = obj.optString("time", "")
+            val last = obj.optString("lastFiredDate", "")
+            if (t == curHHMM && last != todayStr) {
+                obj.put("lastFiredDate", todayStr)
+                changed = true
+                dueText = obj.optString("text", "Напоминание!")
+                break
+            }
+        }
+        if (changed) {
+            prefs.edit().putString("verity_reminders", arr.toString()).apply()
+        }
+        if (dueText != null) {
+            startLoudReminderAlarm(dueText)
+        }
+    }
+
+    private fun startLoudReminderAlarm(text: String) {
+        if (isReminderAlarmActive) return
+        isReminderAlarmActive = true
+        activeAlarmText = text
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            savedMusicVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, maxVol, 0)
+        } catch (_: Exception) {}
+
+        val shoutLoop = object : Runnable {
+            override fun run() {
+                if (!isReminderAlarmActive || !isRunning) return
+                animateMascotTo(mascotParams.x, (mascotParams.y - 70).coerceAtLeast(50))
+                speak("НАПОМИНАНИЕ! $activeAlarmText! Нажми на меня чтобы выключить!", 3200L)
+                handler.postDelayed(this, 3600L)
+            }
+        }
+        alarmShoutRunnable = shoutLoop
+        handler.post(shoutLoop)
+    }
+
+    private fun stopLoudReminderAlarm() {
+        isReminderAlarmActive = false
+        alarmShoutRunnable?.let { handler.removeCallbacks(it) }
+        alarmShoutRunnable = null
+        tts?.stop()
+        if (savedMusicVolume >= 0) {
+            try {
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, savedMusicVolume, 0)
+            } catch (_: Exception) {}
+            savedMusicVolume = -1
+        }
+        speak("Напоминание выключено ✓", 2400L)
     }
 
     private fun saveNoteItem(title: String, body: String) {
