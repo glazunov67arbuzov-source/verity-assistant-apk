@@ -83,7 +83,7 @@ class ChessActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = MoodManager.makeRootBackground(MoodManager.getThemeColor(this))
+            background = MoodManager.makeRootBackground(MoodManager.getThemeColor(this@ChessActivity))
             setPadding((14 * d).toInt(), (18 * d).toInt(), (14 * d).toInt(), (16 * d).toInt())
             gravity = Gravity.CENTER_HORIZONTAL
         }
@@ -106,7 +106,7 @@ class ChessActivity : AppCompatActivity() {
             text = "⚙️"
             textSize = 15f
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this), d, 14f)
+            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this@ChessActivity), d, 14f)
             layoutParams = LinearLayout.LayoutParams((46 * d).toInt(), (40 * d).toInt()).apply {
                 rightMargin = (8 * d).toInt()
             }
@@ -116,7 +116,7 @@ class ChessActivity : AppCompatActivity() {
             text = "✕"
             textSize = 14f
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this), d, 14f)
+            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this@ChessActivity), d, 14f)
             layoutParams = LinearLayout.LayoutParams((46 * d).toInt(), (40 * d).toInt())
             setOnClickListener { finish() }
         }
@@ -128,7 +128,7 @@ class ChessActivity : AppCompatActivity() {
         verityLiveBadge = TextView(this).apply {
             textSize = 11.5f
             gravity = Gravity.CENTER
-            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this), d, 99f)
+            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this@ChessActivity), d, 99f)
             setPadding((12 * d).toInt(), (5 * d).toInt(), (12 * d).toInt(), (5 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (6 * d).toInt()
@@ -152,7 +152,7 @@ class ChessActivity : AppCompatActivity() {
             textSize = 13.5f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = MoodManager.makeGlassCard(MoodManager.getThemeColor(this), d, 18f)
+            background = MoodManager.makeGlassCard(MoodManager.getThemeColor(this@ChessActivity), d, 18f)
             setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (10 * d).toInt()
@@ -178,7 +178,7 @@ class ChessActivity : AppCompatActivity() {
 
         val boardFrame = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = MoodManager.makeGlassCard(MoodManager.getThemeColor(this), d, 16f)
+            background = MoodManager.makeGlassCard(MoodManager.getThemeColor(this@ChessActivity), d, 16f)
             setPadding((6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (6 * d).toInt()
@@ -268,7 +268,7 @@ class ChessActivity : AppCompatActivity() {
             textSize = 13f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this), d, 14f)
+            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this@ChessActivity), d, 14f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = (5 * d).toInt() }
             setOnClickListener { undoMove() }
         }
@@ -277,7 +277,7 @@ class ChessActivity : AppCompatActivity() {
             textSize = 13f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this), d, 14f)
+            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this@ChessActivity), d, 14f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = (5 * d).toInt()
                 rightMargin = (5 * d).toInt()
@@ -290,7 +290,7 @@ class ChessActivity : AppCompatActivity() {
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this), d, 14f, highlight = true)
+            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this@ChessActivity), d, 14f, highlight = true)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (5 * d).toInt() }
             setOnClickListener { resetGame() }
         }
