@@ -182,27 +182,53 @@ object AiClient {
         provider: String,
         model: String,
         apiKey: String,
-        appName: String,
         screenSummary: String,
-        screenshotBase64: String?
-    ): Pair<String, String?> {
-        if (apiKey.isBlank()) return "" to null
-        val sys = "Ты — Верити, весёлый помощник на экране телефона. Пользователь только что открыл экран ($appName). Скажи ОДНУ короткую, живую и забавную фразу-реакцию на русском (до 12 слов) и выбери mood (happy, angry, cool, sad). Верни СТРОГО JSON: {\"say\":\"фраза\",\"mood\":\"happy\"}"
+        screenshotBase64: String?,
+        systemPrompt: String = ""
+    ): String {
+        if (apiKey.isBlank()) return ""
+        val sys = "$systemPrompt\nТы — Верити, весёлый помощник на экране. Скажи ОДНУ короткую, живую реакцию на то, что сейчас на экране (до 12 слов, чистый текст без JSON и скобок)."
         val raw = try {
             dispatchRequest(provider, model, apiKey, sys, "Экран:\n$screenSummary", screenshotBase64)
         } catch (_: Exception) {
-            return "" to null
+            return ""
         }
-        return try {
-            val cleaned = stripJsonFences(raw)
-            val obj = JSONObject(cleaned)
-            sanitizeReplyText(obj.optString("say", "")) to obj.optString("mood", "").ifBlank { null }
-        } catch (_: Exception) {
-            "" to null
-        }
+        return sanitizeReplyText(raw)
     }
 
     fun askChatDialogueReply(
+        provider: String,
+        model: String,
+        apiKey: String,
+        topic: String,
+        chatText: String,
+        screenshotBase64: String?,
+        history: List<String>,
+        turnNum: Int,
+        maxTurns: Int,
+        systemPrompt: String,
+        memoryText: String
+    ): String {
+        if (apiKey.isBlank()) return ""
+        val sys = buildString {
+            append(systemPrompt)
+            if (memoryText.isNotBlank()) append("\nПамять: ").append(memoryText)
+            append("\nТы общаешься в чате (сообщение $turnNum из $maxTurns). Ответь живо и по теме (1-2 предложения, чистый текст без JSON). Если собеседник просит закончить или диалог завершён, напиши STOP_CHAT.")
+        }
+        val usr = buildString {
+            if (topic.isNotBlank()) append("Тема: ").append(topic).append("\n")
+            if (history.isNotEmpty()) append("Твои прошлые реплики:\n").append(history.joinToString("\n")).append("\n\n")
+            append("Текст чата на экране:\n").append(chatText.take(2500))
+        }
+        val raw = try {
+            dispatchRequest(provider, model, apiKey, sys, usr, screenshotBase64)
+        } catch (_: Exception) {
+            return ""
+        }
+        return if (raw.contains("STOP_CHAT", ignoreCase = true)) "STOP_CHAT" else sanitizeReplyText(raw)
+    }
+
+    fun askBackgroundChatReply(
         provider: String,
         model: String,
         apiKey: String,
