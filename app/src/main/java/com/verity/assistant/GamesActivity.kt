@@ -1,5 +1,6 @@
 package com.verity.assistant
 
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -53,9 +54,10 @@ class GamesActivity : AppCompatActivity() {
         activeTab = intent.getIntExtra("game_tab", 0).coerceIn(0, 2)
 
         val d = resources.displayMetrics.density
+        val curMood = MoodManager.getMood(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0F1219"))
+            background = MoodManager.makeRootBackground(curMood)
             setPadding((16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt(), (16 * d).toInt())
         }
 
@@ -69,7 +71,7 @@ class GamesActivity : AppCompatActivity() {
             textSize = 13f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            background = roundRect("#1D2333", 14f, "#2E364D", 1f)
+            background = MoodManager.makeGlassButton(curMood, d, 14f)
             setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
             setOnClickListener { finish() }
         }
@@ -77,7 +79,7 @@ class GamesActivity : AppCompatActivity() {
             text = "🎮 Игры с Верити"
             textSize = 19f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FFD60A"))
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -88,14 +90,14 @@ class GamesActivity : AppCompatActivity() {
         val banner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundRect("#181D2B", 18f, "#33FFD60A", 1.2f)
+            background = MoodManager.makeGlassCard(curMood, d, 18f)
             setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (12 * d).toInt()
             }
         }
         verityAvatar = ImageView(this).apply {
-            setImageResource(R.drawable.verity_mascot)
+            setImageResource(MoodManager.getIdleDrawable(curMood))
             val sz = (44 * d).toInt()
             layoutParams = LinearLayout.LayoutParams(sz, sz).apply { rightMargin = (10 * d).toInt() }
         }
@@ -115,25 +117,30 @@ class GamesActivity : AppCompatActivity() {
                 bottomMargin = (12 * d).toInt()
             }
         }
-        val tabLabels = listOf("⭕ Крестики", "✊ К-Н-Б", "⚡ Поймай")
+        val tabLabels = listOf("⭕ Крестики", "✊ КНБ", "⚡ Поймай", "♟️ Шахматы")
         val tabBtns = mutableListOf<Button>()
         fun updateTabs() {
             tabBtns.forEachIndexed { idx, b ->
                 val sel = idx == activeTab
-                b.setTextColor(Color.parseColor(if (sel) "#12141A" else "#CBD5E1"))
-                b.background = roundRect(if (sel) "#FFD60A" else "#1B2130", 14f)
+                b.setTextColor(Color.WHITE)
+                b.background = MoodManager.makeGlassButton(curMood, d, 14f, highlight = sel)
             }
         }
         tabLabels.forEachIndexed { idx, label ->
             val btn = Button(this).apply {
                 text = label
-                textSize = 12.5f
+                textSize = 11.5f
                 isAllCaps = false
                 setTypeface(null, Typeface.BOLD)
+                setPadding((4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt())
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < 2) rightMargin = (6 * d).toInt()
+                    if (idx < 3) rightMargin = (5 * d).toInt()
                 }
                 setOnClickListener {
+                    if (idx == 3) {
+                        startActivity(Intent(this@GamesActivity, ChessActivity::class.java))
+                        return@setOnClickListener
+                    }
                     stopCatchGame()
                     stopRpsTimer()
                     tttThinking = false
@@ -161,7 +168,7 @@ class GamesActivity : AppCompatActivity() {
         verityComment.text = text
         verityAvatar.setImageResource(R.drawable.verity_mascot_talk)
         handler.postDelayed({
-            try { verityAvatar.setImageResource(R.drawable.verity_mascot) } catch (_: Exception) {}
+            try { verityAvatar.setImageResource(MoodManager.getIdleDrawable(curMood)) } catch (_: Exception) {}
         }, 700L)
     }
 
@@ -180,7 +187,7 @@ class GamesActivity : AppCompatActivity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = roundRect("#161B27", 22f, "#283044", 1f)
+            background = MoodManager.makeGlassCard(MoodManager.getMood(this@GamesActivity), d, 22f)
             setPadding((16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt(), (18 * d).toInt())
         }
         val scoreTv = TextView(this).apply {
@@ -265,7 +272,7 @@ class GamesActivity : AppCompatActivity() {
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#12141A"))
-            background = roundRect("#FFD60A", 14f)
+            background = roundRect("#FFFFFF", 14f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = (16 * d).toInt()
             }
@@ -290,7 +297,7 @@ class GamesActivity : AppCompatActivity() {
                 text = v
                 setTextColor(
                     when (v) {
-                        "X" -> Color.parseColor("#FFD60A")
+                        "X" -> Color.parseColor("#FFFFFF")
                         "O" -> Color.parseColor("#67E8F9")
                         else -> Color.WHITE
                     }
@@ -334,14 +341,14 @@ class GamesActivity : AppCompatActivity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = roundRect("#161B27", 22f, "#283044", 1f)
+            background = MoodManager.makeGlassCard(MoodManager.getMood(this@GamesActivity), d, 22f)
             setPadding((16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt(), (18 * d).toInt())
         }
         val scoreTv = TextView(this).apply {
             text = "Ты: $rpsPlayer   •   Верити: $rpsVerity"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FFD60A"))
+            setTextColor(Color.WHITE)
             setPadding(0, 0, 0, (6 * d).toInt())
         }
         val timerTv = TextView(this).apply {
@@ -377,7 +384,7 @@ class GamesActivity : AppCompatActivity() {
                 btn.background = roundRect(
                     if (isSel) "#2B3B5E" else "#242C40",
                     14f,
-                    if (isSel) "#FFD60A" else "#3A4663",
+                    if (isSel) "#FFFFFF" else "#3A4663",
                     if (isSel) 2f else 1f
                 )
             }
@@ -415,7 +422,7 @@ class GamesActivity : AppCompatActivity() {
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#12141A"))
-            background = roundRect("#FFD60A", 14f)
+            background = roundRect("#FFFFFF", 14f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setOnClickListener {
                 stopRpsTimer()
@@ -446,7 +453,7 @@ class GamesActivity : AppCompatActivity() {
                             } else {
                                 arenaTv.text = "${emojis[p]}  vs  ${emojis[v]}"
                                 timerTv.text = "⏱️ Стоп! Вскрываемся!"
-                                timerTv.setTextColor(Color.parseColor("#FFD60A"))
+                                timerTv.setTextColor(Color.WHITE)
                                 when {
                                     p == v -> say("Ничья! Мы оба выбрали ${emojis[v]} 😄")
                                     (p == 0 && v == 1) || (p == 1 && v == 2) || (p == 2 && v == 0) -> {
@@ -490,7 +497,7 @@ class GamesActivity : AppCompatActivity() {
         val d = resources.displayMetrics.density
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundRect("#161B27", 22f, "#283044", 1f)
+            background = MoodManager.makeGlassCard(MoodManager.getMood(this@GamesActivity), d, 22f)
             setPadding((14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
         }
         val infoTv = TextView(this).apply {
@@ -506,7 +513,7 @@ class GamesActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val target = ImageView(this).apply {
-            setImageResource(R.drawable.verity_mascot)
+            setImageResource(MoodManager.getIdleDrawable(curMood))
             val sz = (64 * d).toInt()
             layoutParams = FrameLayout.LayoutParams(sz, sz)
             visibility = View.INVISIBLE
@@ -533,7 +540,7 @@ class GamesActivity : AppCompatActivity() {
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#12141A"))
-            background = roundRect("#FFD60A", 14f)
+            background = roundRect("#FFFFFF", 14f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = (10 * d).toInt()
             }
