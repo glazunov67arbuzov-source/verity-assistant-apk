@@ -57,7 +57,7 @@ class GamesActivity : AppCompatActivity() {
         val curMood = MoodManager.getMood(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = MoodManager.makeRootBackground(MoodManager.getThemeColor(this))
+            background = MoodManager.makeRootBackground(MoodManager.getThemeColor(this@GamesActivity))
             setPadding((16 * d).toInt(), (18 * d).toInt(), (16 * d).toInt(), (16 * d).toInt())
         }
 
@@ -71,7 +71,7 @@ class GamesActivity : AppCompatActivity() {
             textSize = 13f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this), d, 14f)
+            background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this@GamesActivity), d, 14f)
             setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
             setOnClickListener { finish() }
         }
@@ -90,7 +90,7 @@ class GamesActivity : AppCompatActivity() {
         val banner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = MoodManager.makeGlassCard(MoodManager.getThemeColor(this), d, 18f)
+            background = MoodManager.makeGlassCard(MoodManager.getThemeColor(this@GamesActivity), d, 18f)
             setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (12 * d).toInt()
@@ -123,7 +123,7 @@ class GamesActivity : AppCompatActivity() {
             tabBtns.forEachIndexed { idx, b ->
                 val sel = idx == activeTab
                 b.setTextColor(Color.WHITE)
-                b.background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this), d, 14f, highlight = sel)
+                b.background = MoodManager.makeGlassButton(MoodManager.getThemeColor(this@GamesActivity), d, 14f, highlight = sel)
             }
         }
         tabLabels.forEachIndexed { idx, label ->
