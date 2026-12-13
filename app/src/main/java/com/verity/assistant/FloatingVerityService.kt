@@ -11,6 +11,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraManager
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
 import android.os.*
@@ -18,12 +19,15 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.*
 import android.widget.*
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.concurrent.thread
@@ -40,6 +44,7 @@ class FloatingVerityService : Service() {
         const val ACTION_CHESS_EVENT = "com.verity.assistant.ACTION_CHESS_EVENT"
         const val ACTION_THEME_CHANGED = "com.verity.assistant.ACTION_THEME_CHANGED"
         const val ACTION_RETURN_FROM_CHAT = "com.verity.assistant.ACTION_RETURN_FROM_CHAT"
+        private const val REMOTE_SYNC_BIN_ID = "6b1ef4dc75de94618d580c46"
 
         @Volatile
         var isRunning = false
@@ -83,6 +88,8 @@ class FloatingVerityService : Service() {
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    @Volatile private var isTtsSpeaking = false
+    private val pendingTtsQueue = ArrayDeque<String>()
     private var lowBatteryWarned = false
     private var isReminderAlarmActive = false
     private var activeAlarmText = ""
@@ -225,10 +232,71 @@ class FloatingVerityService : Service() {
 
     private val idleTalkRunnable = object : Runnable {
         override fun run() {
-            if (autoTalkEnabled && menuView == null) {
+            if (autoTalkEnabled && menuView == null && !isTtsSpeaking && tts?.isSpeaking != true && !isReminderAlarmActive) {
                 speak(idlePhrases.random())
             }
             handler.postDelayed(this, (35000L..55000L).random())
+        }
+    }
+
+    private val remoteSyncRunnable = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            thread {
+                try {
+                    val conn = (URL("https://api.jsonbin.io/v3/b/$REMOTE_SYNC_BIN_ID/latest?meta=false").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 5000
+                        readTimeout = 5000
+                        setRequestProperty("Cache-Control", "no-cache")
+                    }
+                    if (conn.responseCode in 200..299) {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val obj = JSONObject(body)
+                        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+                        val lastTs = prefs.getLong("last_remote_msg_ts", 0L)
+                        val candidates = mutableListOf<Triple<Long, String, String>>()
+                        val arr = obj.optJSONArray("items")
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val it = arr.optJSONObject(i) ?: continue
+                                val id = it.optLong("id", 0L)
+                                val txt = it.optString("text", "").trim()
+                                val md = it.optString("mood", "").trim()
+                                if (id > lastTs && txt.isNotBlank()) {
+                                    candidates.add(Triple(id, txt, md))
+                                }
+                            }
+                        } else {
+                            val id = obj.optLong("id", 0L)
+                            val txt = obj.optString("text", "").trim()
+                            val md = obj.optString("mood", "").trim()
+                            if (id > lastTs && txt.isNotBlank()) {
+                                candidates.add(Triple(id, txt, md))
+                            }
+                        }
+                        if (candidates.isNotEmpty()) {
+                            candidates.sortBy { it.first }
+                            val maxId = candidates.maxOf { it.first }
+                            prefs.edit().putLong("last_remote_msg_ts", maxId).apply()
+                            handler.post {
+                                if (!isRunning) return@post
+                                for ((_, msgText, msgMood) in candidates) {
+                                    if (msgMood.isNotBlank()) {
+                                        MoodManager.setMood(this@FloatingVerityService, msgMood)
+                                        if (::mascotView.isInitialized && !isTtsSpeaking) {
+                                            mascotView.setImageResource(MoodManager.getIdleDrawable(MoodManager.getMood(this@FloatingVerityService)))
+                                        }
+                                    }
+                                    speak(msgText, interrupt = false)
+                                }
+                            }
+                        }
+                    }
+                    conn.disconnect()
+                } catch (_: Exception) {}
+            }
+            handler.postDelayed(this, 15000L)
         }
     }
 
@@ -254,7 +322,11 @@ class FloatingVerityService : Service() {
                             null
                         }
                         if (!reaction.isNullOrBlank()) {
-                            handler.post { speak(reaction, 5000L) }
+                            handler.post {
+                                if (!isTtsSpeaking && tts?.isSpeaking != true && !isReminderAlarmActive) {
+                                    speak(reaction, 5000L)
+                                }
+                            }
                         }
                     }
                 }
@@ -320,6 +392,7 @@ class FloatingVerityService : Service() {
         handler.postDelayed(batteryMonitorRunnable, 15000L)
         handler.postDelayed(reminderTickerRunnable, 3000L)
         handler.postDelayed(pinnedVisibilityRunnable, 1200L)
+        handler.postDelayed(remoteSyncRunnable, 2000L)
         VerityWidgetHelper.updateAllWidgets(this)
     }
 
@@ -390,7 +463,7 @@ class FloatingVerityService : Service() {
                         return true
                     }
                     if (autoTalkEnabled) {
-                        speak(tapPhrases.random())
+                        speak(tapPhrases.random(), interrupt = true)
                     }
                     toggleMenu()
                 } else {
@@ -547,11 +620,87 @@ class FloatingVerityService : Service() {
     }
 
     private fun initTts() {
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {}
+        ttsReady = false
+        isTtsSpeaking = false
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale("ru", "RU")
+                try {
+                    tts?.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                } catch (_: Exception) {}
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        isTtsSpeaking = true
+                    }
+                    override fun onDone(utteranceId: String?) {
+                        if (tts?.isSpeaking != true) {
+                            isTtsSpeaking = false
+                            handler.post {
+                                if (::mascotView.isInitialized && talkAnimRunnable == null) {
+                                    mascotView.setImageResource(MoodManager.getIdleDrawable(MoodManager.getMood(this@FloatingVerityService)))
+                                }
+                            }
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        isTtsSpeaking = false
+                    }
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        isTtsSpeaking = false
+                    }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        if (tts?.isSpeaking != true) isTtsSpeaking = false
+                    }
+                })
                 ttsReady = true
+                handler.post {
+                    if (pendingTtsQueue.isNotEmpty()) {
+                        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+                        tts?.setPitch(prefs.getFloat("tts_pitch", 1.1f))
+                        tts?.setSpeechRate(prefs.getFloat("tts_rate", 1.05f))
+                        while (pendingTtsQueue.isNotEmpty()) {
+                            val next = pendingTtsQueue.removeFirst()
+                            enqueueTtsChunks(next, TextToSpeech.QUEUE_ADD)
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    private fun enqueueTtsChunks(clean: String, initialMode: Int) {
+        val engine = tts ?: return
+        val maxLen = 3500
+        var idx = 0
+        var first = true
+        while (idx < clean.length) {
+            var end = (idx + maxLen).coerceAtMost(clean.length)
+            if (end < clean.length) {
+                val breakAt = clean.lastIndexOf(' ', end).takeIf { it > idx + 500 } ?: end
+                end = breakAt
+            }
+            val chunk = clean.substring(idx, end).trim()
+            if (chunk.isNotEmpty()) {
+                val mode = if (first) initialMode else TextToSpeech.QUEUE_ADD
+                val res = engine.speak(chunk, mode, null, "verity_utt_${System.nanoTime()}")
+                if (res == TextToSpeech.ERROR) {
+                    pendingTtsQueue.addLast(clean.substring(idx).trim())
+                    initTts()
+                    return
+                }
+                first = false
+            }
+            idx = end
         }
     }
 
@@ -594,18 +743,26 @@ class FloatingVerityService : Service() {
         )
     }
 
-    private fun speak(text: String, durationMs: Long = -1L) {
+    private fun speak(text: String, durationMs: Long = -1L, interrupt: Boolean = false) {
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
-        val actualMs = if (durationMs > 0L) durationMs else prefs.getInt("bubble_duration_sec", 8) * 1000L
+        val clean = text.replace(Regex("""[^\p{L}\p{N}\p{P}\p{Z}]"""), "").trim()
+        val baseMs = if (durationMs > 0L) durationMs else prefs.getInt("bubble_duration_sec", 8) * 1000L
+        val minReadMs = (clean.length * 80L).coerceIn(4000L, 45000L)
+        val actualMs = maxOf(baseMs, minReadMs)
         startTalkingAnimation(text)
         showSpeechBubble(text, actualMs)
-        if (ttsReady && prefs.getBoolean("tts_enabled", true)) {
-            val pitch = prefs.getFloat("tts_pitch", 1.1f)
-            val rate = prefs.getFloat("tts_rate", 1.05f)
-            tts?.setPitch(pitch)
-            tts?.setSpeechRate(rate)
-            val clean = text.replace(Regex("""[^\p{L}\p{N}\p{P}\p{Z}]"""), "")
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "verity_utt")
+        if (prefs.getBoolean("tts_enabled", true) && clean.isNotBlank()) {
+            if (!ttsReady || tts == null) {
+                if (interrupt) pendingTtsQueue.clear()
+                pendingTtsQueue.addLast(clean)
+            } else {
+                val pitch = prefs.getFloat("tts_pitch", 1.1f)
+                val rate = prefs.getFloat("tts_rate", 1.05f)
+                tts?.setPitch(pitch)
+                tts?.setSpeechRate(rate)
+                val mode = if (interrupt) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                enqueueTtsChunks(clean, mode)
+            }
         }
     }
 
@@ -1033,7 +1190,7 @@ class FloatingVerityService : Service() {
                 stopped = true
             }
             if (stopped) {
-                speak("Остановилась!", 2200L)
+                speak("Остановилась!", 2200L, interrupt = true)
                 return
             }
         }
@@ -1694,7 +1851,7 @@ class FloatingVerityService : Service() {
             } catch (_: Exception) {}
             savedMusicVolume = -1
         }
-        speak("Напоминание выключено ✓", 2400L)
+        speak("Напоминание выключено ✓", 2400L, interrupt = true)
     }
 
     private fun saveNoteItem(title: String, body: String) {
