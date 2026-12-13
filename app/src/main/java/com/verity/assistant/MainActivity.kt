@@ -44,9 +44,10 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         val d = resources.displayMetrics.density
         val curMood = MoodManager.getMood(this)
+        val curTheme = MoodManager.getThemeColor(this)
 
         val root = ScrollView(this).apply {
-            background = MoodManager.makeRootBackground(curMood)
+            background = MoodManager.makeRootBackground(curTheme)
             isFillViewport = true
         }
 
@@ -75,7 +76,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(curMood, d, 99f, highlight = true)
+            background = MoodManager.makeGlassButton(curTheme, d, 99f, highlight = true)
             setPadding((10 * d).toInt(), (4 * d).toInt(), (10 * d).toInt(), (4 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 leftMargin = (8 * d).toInt()
@@ -88,7 +89,7 @@ class MainActivity : AppCompatActivity() {
             text = "⚙️"
             textSize = 20f
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(curMood, d, 14f)
+            background = MoodManager.makeGlassButton(curTheme, d, 14f)
             setPadding((11 * d).toInt(), (7 * d).toInt(), (11 * d).toInt(), (7 * d).toInt())
             setOnClickListener { openAllSettingsDialog() }
         }
@@ -101,7 +102,7 @@ class MainActivity : AppCompatActivity() {
         // ==================== HERO GLASS CARD ====================
         val heroCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = MoodManager.makeGlassCard(curMood, d, 24f)
+            background = MoodManager.makeGlassCard(curTheme, d, 24f)
             setPadding((18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt(), (16 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (14 * d).toInt()
@@ -132,36 +133,36 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        val moodCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        val heroSpacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         }
         moodBadge = TextView(this).apply {
             text = MoodManager.getLabel(curMood)
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(curMood, d, 99f, highlight = true)
-            setPadding((12 * d).toInt(), (6 * d).toInt(), (12 * d).toInt(), (6 * d).toInt())
+            gravity = Gravity.CENTER
+            background = MoodManager.makeGlassButton(curTheme, d, 99f, highlight = true)
+            setPadding((14 * d).toInt(), (7 * d).toInt(), (14 * d).toInt(), (7 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        moodCol.addView(moodBadge)
         heroTopRow.addView(mascotPreview)
-        heroTopRow.addView(moodCol)
+        heroTopRow.addView(heroSpacer)
+        heroTopRow.addView(moodBadge)
 
         val heroGreeting = TextView(this).apply {
             text = "Привет! Чем могу помочь?"
             textSize = 21f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = (4 * d).toInt()
-            }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         moodHint = TextView(this).apply {
-            text = MoodManager.getHint(curMood)
-            textSize = 12f
+            text = ""
+            textSize = 11.5f
             setTextColor(Color.parseColor("#CBD5E1"))
+            visibility = View.GONE
+            setPadding(0, (4 * d).toInt(), 0, 0)
         }
         heroCard.addView(heroTopRow)
         heroCard.addView(heroGreeting)
@@ -192,7 +193,7 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(curMood, d, 18f, highlight = true)
+            background = MoodManager.makeGlassButton(curTheme, d, 18f, highlight = true)
             setPadding((16 * d).toInt(), (15 * d).toInt(), (16 * d).toInt(), (15 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (14 * d).toInt()
@@ -215,12 +216,12 @@ class MainActivity : AppCompatActivity() {
                 bottomMargin = (10 * d).toInt()
             }
         }
-        gridRow1.addView(makeGridTile("🎮", "Игры", "Крестики, КНБ, Поймай и Шахматы", curMood) {
+        gridRow1.addView(makeGridTile("🎮", "Игры", "", curTheme) {
             startActivity(Intent(this, GamesActivity::class.java))
         }.apply {
             (layoutParams as LinearLayout.LayoutParams).rightMargin = (5 * d).toInt()
         })
-        gridRow1.addView(makeGridTile("⏰", "Напоминание", "Будильник голосом на время", curMood) {
+        gridRow1.addView(makeGridTile("⏰", "Напоминание", "", curTheme) {
             openRemindersDialog()
         }.apply {
             (layoutParams as LinearLayout.LayoutParams).leftMargin = (5 * d).toInt()
@@ -233,12 +234,12 @@ class MainActivity : AppCompatActivity() {
                 bottomMargin = (14 * d).toInt()
             }
         }
-        gridRow2.addView(makeGridTile("✨", "ИИ и Модели", "Gemini, Gemma 4, Groq, ключ", curMood) {
+        gridRow2.addView(makeGridTile("✨", "ИИ и Модели", "", curTheme) {
             openAiSettingsDialog()
         }.apply {
             (layoutParams as LinearLayout.LayoutParams).rightMargin = (5 * d).toInt()
         })
-        gridRow2.addView(makeGridTile("🧠", "Память", "Факты о тебе и конспекты", curMood) {
+        gridRow2.addView(makeGridTile("🧠", "Память", "", curTheme) {
             openMemoryDialog()
         }.apply {
             (layoutParams as LinearLayout.LayoutParams).leftMargin = (5 * d).toInt()
@@ -249,18 +250,22 @@ class MainActivity : AppCompatActivity() {
         val moodBarCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = MoodManager.makeGlassCard(curMood, d, 20f)
+            background = MoodManager.makeGlassCard(curTheme, d, 20f)
             setPadding((8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val themeButtons = listOf(
-            Triple("Золото", MoodManager.MOOD_HAPPY, "#40FFD60A"),
-            Triple("Красный", MoodManager.MOOD_ANGRY, "#40F87171"),
-            Triple("Циан", MoodManager.MOOD_COOL, "#4038BDF8"),
-            Triple("Синий", MoodManager.MOOD_SAD, "#4060A5FA")
+            listOf("Золото", MoodManager.THEME_GOLD, "#33FFFFFF", "#AAFFFFFF"),
+            listOf("Красный", MoodManager.THEME_RED, "#38EF4444", "#AAFCA5A5"),
+            listOf("Циан", MoodManager.THEME_CYAN, "#3822D3EE", "#AA67E8F9"),
+            listOf("Синий", MoodManager.THEME_BLUE, "#383B82F6", "#AA93C5FD")
         )
-        themeButtons.forEachIndexed { idx, (label, moodVal, tintHex) ->
-            val isActive = curMood == moodVal
+        themeButtons.forEachIndexed { idx, item ->
+            val label = item[0]
+            val themeVal = item[1]
+            val tintHex = item[2]
+            val strokeHex = item[3]
+            val isActive = curTheme == themeVal
             val pill = TextView(this).apply {
                 text = label
                 textSize = 12f
@@ -268,16 +273,19 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor(if (isActive) tintHex else "#18FFFFFF"))
+                    setColor(Color.parseColor(tintHex))
                     cornerRadius = 99f * d
-                    setStroke((1.2f * d).toInt().coerceAtLeast(1), Color.parseColor(if (isActive) "#FFFFFFFF" else "#55FFFFFF"))
+                    setStroke(
+                        ((if (isActive) 1.8f else 1.0f) * d).toInt().coerceAtLeast(1),
+                        Color.parseColor(if (isActive) "#FFFFFFFF" else strokeHex)
+                    )
                 }
                 setPadding((6 * d).toInt(), (9 * d).toInt(), (6 * d).toInt(), (9 * d).toInt())
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < 3) rightMargin = (5 * d).toInt()
+                    if (idx < 3) rightMargin = (6 * d).toInt()
                 }
                 setOnClickListener {
-                    MoodManager.setMood(this@MainActivity, moodVal)
+                    MoodManager.setThemeColor(this@MainActivity, themeVal)
                     sendBroadcast(Intent(FloatingVerityService.ACTION_THEME_CHANGED).setPackage(packageName))
                     recreate()
                 }
@@ -322,11 +330,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun updatePill(tv: TextView, label: String, ok: Boolean) {
         val d = resources.displayMetrics.density
-        val curMood = MoodManager.getMood(this)
+        val curTheme = MoodManager.getThemeColor(this)
         tv.text = if (ok) "✓ $label" else "✕ $label"
         tv.setTextColor(Color.parseColor(if (ok) "#FFFFFF" else "#FCA5A5"))
         tv.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (ok) MoodManager.getGlassButtonBgHex(curMood) else "#22FB7185"))
+            setColor(Color.parseColor(if (ok) MoodManager.getGlassCardTopHex(curTheme) else "#22FB7185"))
             cornerRadius = 99f * d
             setStroke((1f * d).toInt().coerceAtLeast(1), Color.parseColor(if (ok) "#AAFFFFFF" else "#66FB7185"))
         }
@@ -371,12 +379,14 @@ class MainActivity : AppCompatActivity() {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
             })
-            addView(TextView(this@MainActivity).apply {
-                text = subText
-                textSize = 11f
-                setTextColor(Color.parseColor("#CBD5E1"))
-                setPadding(0, (3 * d).toInt(), 0, 0)
-            })
+            if (subText.isNotBlank()) {
+                addView(TextView(this@MainActivity).apply {
+                    text = subText
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setPadding(0, (3 * d).toInt(), 0, 0)
+                })
+            }
         }
     }
 
@@ -411,7 +421,7 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = MoodManager.makeRootBackground(curMood)
+            background = MoodManager.makeRootBackground(curTheme)
             setPadding((18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt())
         }
 
@@ -421,7 +431,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 13.5f
                 isAllCaps = false
                 setTextColor(Color.WHITE)
-                background = MoodManager.makeGlassButton(curMood, d, 14f)
+                background = MoodManager.makeGlassButton(curTheme, d, 14f)
                 setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = (8 * d).toInt()
@@ -483,7 +493,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 12.5f
             isAllCaps = false
             setTextColor(Color.parseColor("#CBD5E1"))
-            background = MoodManager.makeGlassButton(curMood, d, 14f)
+            background = MoodManager.makeGlassButton(curTheme, d, 14f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = (10 * d).toInt()
             }
@@ -508,7 +518,7 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = MoodManager.makeRootBackground(curMood)
+            background = MoodManager.makeRootBackground(curTheme)
             setPadding((16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt())
         }
 
@@ -535,7 +545,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 14f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#94A3B8"))
-            background = MoodManager.makeGlassButton(curMood, d, 12f)
+            background = MoodManager.makeGlassButton(curTheme, d, 12f)
             setPadding((10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
             layoutParams = LinearLayout.LayoutParams((76 * d).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 rightMargin = (6 * d).toInt()
@@ -546,7 +556,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 14f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#94A3B8"))
-            background = MoodManager.makeGlassButton(curMood, d, 12f)
+            background = MoodManager.makeGlassButton(curTheme, d, 12f)
             setPadding((10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 rightMargin = (6 * d).toInt()
@@ -573,7 +583,7 @@ class MainActivity : AppCompatActivity() {
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = MoodManager.makeGlassCard(curMood, d, 14f)
+                    background = MoodManager.makeGlassCard(curTheme, d, 14f)
                     setPadding((12 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         bottomMargin = (6 * d).toInt()
@@ -589,7 +599,7 @@ class MainActivity : AppCompatActivity() {
                     text = "🗑️"
                     textSize = 13f
                     setTextColor(Color.parseColor("#FCA5A5"))
-                    background = MoodManager.makeGlassButton(curMood, d, 10f)
+                    background = MoodManager.makeGlassButton(curTheme, d, 10f)
                     layoutParams = LinearLayout.LayoutParams((44 * d).toInt(), (36 * d).toInt())
                     setOnClickListener {
                         val updated = JSONArray()
@@ -608,7 +618,7 @@ class MainActivity : AppCompatActivity() {
             text = "➕"
             textSize = 15f
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(curMood, d, 12f, highlight = true)
+            background = MoodManager.makeGlassButton(curTheme, d, 12f, highlight = true)
             layoutParams = LinearLayout.LayoutParams((46 * d).toInt(), (42 * d).toInt())
             setOnClickListener {
                 val rawTime = timeInput.text.toString().trim()
@@ -940,8 +950,9 @@ class MainActivity : AppCompatActivity() {
             val who = prefs.getString("pinned_chat_sender", "").orEmpty()
             val label = if (who.isNotBlank()) "в чате ($who)" else "в чате"
             moodHint.text = "💬 Верити остался $label! Нажми на его спрайт выше, чтобы вернуть его везде."
+            moodHint.visibility = View.VISIBLE
         } else {
-            moodHint.text = MoodManager.getHint(mood)
+            moodHint.visibility = View.GONE
         }
         VerityWidgetHelper.updateAllWidgets(this)
     }
