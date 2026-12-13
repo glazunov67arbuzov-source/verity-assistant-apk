@@ -181,7 +181,7 @@ class FloatingVerityService : Service() {
                     val apiKey = prefs.getString("ai_key", "") ?: ""
                     if (apiKey.isNotBlank()) {
                         thread {
-                            val (reply, stop) = AiClient.askChatDialogueReply(
+                            val (reply, stop) = AiClient.askBackgroundChatReply(
                                 provider, model, apiKey, pinnedChatTopic, "$sender: $text", pinnedChatHistory
                             )
                             if (reply.isNotBlank() && !stop && isAutoChatReplyActive) {
