@@ -638,15 +638,15 @@ class FloatingVerityService : Service() {
     private fun showSpeechBubble(text: String, durationMs: Long = 4000L) {
         hideSpeechBubble()
         val d = resources.displayMetrics.density
-        val curMood = MoodManager.getMood(this)
+        val curTheme = MoodManager.getThemeColor(this)
         val bg = if (isReminderAlarmActive) {
             GradientDrawable().apply {
                 setColor(Color.parseColor("#EA7F1D1D"))
-                cornerRadius = 20f * d
+                cornerRadius = 22f * d
                 setStroke((1.5f * d).toInt().coerceAtLeast(2), Color.WHITE)
             }
         } else {
-            MoodManager.makeGlassCard(curMood, d, 20f)
+            MoodManager.makeGlassCard(curTheme, d, 22f)
         }
         val bubble = TextView(this).apply {
             this.text = text
@@ -692,10 +692,16 @@ class FloatingVerityService : Service() {
 
         val density = resources.displayMetrics.density
         val curMood = MoodManager.getMood(this)
-        val bg = GradientDrawable().apply {
-            setColor(Color.parseColor(MoodManager.getGlassMenuBgHex(curMood)))
-            cornerRadius = 24f * density
-            setStroke((1.3f * density).toInt().coerceAtLeast(2), Color.parseColor(MoodManager.getGlassStrokeHex(curMood)))
+        val curTheme = MoodManager.getThemeColor(this)
+        val bg = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.parseColor(MoodManager.getGlassMenuBgTopHex(curTheme)),
+                Color.parseColor(MoodManager.getGlassMenuBgBottomHex(curTheme))
+            )
+        ).apply {
+            cornerRadius = 26f * density
+            setStroke((1.35f * density).toInt().coerceAtLeast(2), Color.parseColor(MoodManager.getGlassStrokeHex(curTheme)))
         }
 
         val menu = LinearLayout(this).apply {
@@ -736,15 +742,15 @@ class FloatingVerityService : Service() {
             textSize = 12.5f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#94A3B8"))
-            background = MoodManager.makeGlassButton(curMood, density, 16f)
-            setPadding((12 * density).toInt(), (9 * density).toInt(), (12 * density).toInt(), (9 * density).toInt())
+            background = MoodManager.makeGlassButton(curTheme, density, 99f)
+            setPadding((14 * density).toInt(), (9 * density).toInt(), (14 * density).toInt(), (9 * density).toInt())
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val micBtn = Button(this).apply {
             text = "🎙️"
             textSize = 13f
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(curMood, density, 16f)
+            background = MoodManager.makeGlassButton(curTheme, density, 99f)
             layoutParams = LinearLayout.LayoutParams((38 * density).toInt(), (38 * density).toInt()).apply {
                 leftMargin = (6 * density).toInt()
             }
@@ -757,7 +763,7 @@ class FloatingVerityService : Service() {
             text = "➤"
             textSize = 14f
             setTextColor(Color.WHITE)
-            background = MoodManager.makeGlassButton(curMood, density, 16f, highlight = true)
+            background = MoodManager.makeGlassButton(curTheme, density, 99f, highlight = true)
             layoutParams = LinearLayout.LayoutParams((38 * density).toInt(), (38 * density).toInt()).apply {
                 leftMargin = (6 * density).toInt()
             }
@@ -839,16 +845,24 @@ class FloatingVerityService : Service() {
             (mascotParams.y - 440).coerceAtLeast(40)
         }
 
+        val menuFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        }
         val params = WindowManager.LayoutParams(
             menuW,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            menuFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = px
             y = py
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                blurBehindRadius = (18f * density).toInt().coerceIn(16, 48)
+            }
         }
 
         menuView = menu
@@ -857,13 +871,13 @@ class FloatingVerityService : Service() {
 
     private fun makeChip(label: String, fgHex: String = "#FFFFFF", onClick: () -> Unit): Button {
         val density = resources.displayMetrics.density
-        val curMood = MoodManager.getMood(this)
+        val curTheme = MoodManager.getThemeColor(this)
         return Button(this).apply {
             text = label
             textSize = 11.5f
             isAllCaps = false
             setTextColor(Color.parseColor(fgHex))
-            background = MoodManager.makeGlassButton(curMood, density, 14f)
+            background = MoodManager.makeGlassButton(curTheme, density, 99f)
             setPadding((6 * density).toInt(), (9 * density).toInt(), (6 * density).toInt(), (9 * density).toInt())
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = (3 * density).toInt()
