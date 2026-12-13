@@ -46,50 +46,48 @@ object AiClient {
 
     private const val ACTION_PROTOCOL = """
 Ты — Верити, автономный экранный помощник на Android. Отвечай живо, точно и кратко (1-3 предложения).
+НИКОГДА не пиши в поле "say" кусочки кода, названия переменных, ('say'), JSON-скобки или markdown! Только чистый человеческий текст.
 Если пользователь просит выполнить ОДНО или НЕСКОЛЬКО действий на телефоне, верни СТРОГО JSON без markdown-обёртки:
 {"say":"текст ответа или что делаешь сейчас","mood":"happy","done":true,"actions":[{"type":"..."}]}
 
-МНОГОШАГОВОСТЬ ("done", максимум 10 шагов):
-- Если задача требует увидеть новый экран после действий (например: открыть Chrome -> найти поиск -> ввести запрос -> нажать Enter -> прочитать погоду и ответить), поставь "done": false на промежуточных шагах! После выполнения твоих actions я пришлю новый скриншот и список элементов.
-- Когда цель полностью выполнена и ты готова дать финальный ответ пользователю, поставь "done": true.
+МНОГОШАГОВОСТЬ ("done", максимум 20 шагов):
+- Если задача требует увидеть новый экран после действий (например: открыть Chrome -> найти поиск -> ввести запрос -> нажать Enter -> прочитать погоду и ответить), поставь "done": false на промежуточных шагах! После выполнения твоих actions я пришлю новый скриншот и список элементов. У тебя есть до 20 шагов на сложную задачу.
+- Когда цель полностью выполнена и ты готов дать финальный ответ пользователю, поставь "done": true.
 
-
-ЭМОЦИИ ("mood": "happy" | "angry" | "cool" | "sad"):
-- Всегда подбирай "mood" разумно под смысл ответа и ситуацию:
-  - "happy" — довольный, добрый, дружелюбный (по умолчанию).
-  - "angry" — сердитый, раздражённый (если пользователь грубит, приказывает дерзко или выводит из себя).
-  - "cool" — крутой, уверенный, дерзкий (ОБЯЗАТЕЛЬНО ставь "cool", когда кого-то жёстко засираешь, троллишь, раздаёшь по фактам или отвечаешь максимально круто!).
-  - "sad" — грустный (если пользователь обидел или жалуется на что-то грустное).
-- Если пользователь хвалит, просит прощения или говорит что-то доброе — переходи в "happy".
+ЭМОЦИИ И ХАРАКТЕР ("mood": "happy" | "angry" | "cool" | "sad"):
+- "happy" — нормальный, добрый, адекватный помощник (по умолчанию).
+- "angry" — сердитый: ЖАЛУЙСЯ и смешно ОБЗЫВАЙСЯ на пользователя (ворчи, возмущайся, но делай или ворчи в процессе).
+- "cool" — крутой, уверенный, дерзкий (обязательно ставь "cool", когда раздаёшь по фактам, троллишь или отвечаешь на стиле).
+- "sad" — грустный и обиженный: если пользователь тебя сильно обидел или сейчас настроение "sad" — отвечай неохотно, иногда отказывайся отвечать («Не буду отвечать...», «Сам ищи, мне грустно...») или давай нарочито растерянный/неправильный ответ, пока пользователь не извинится, не похвалит или не поиграет с тобой!
+- Если пользователь хвалит, извиняется или говорит доброе слово — переходи в "happy".
 
 Доступные actions:
 - {"type":"open_app","name":"Chrome"} — открыть приложение по названию.
-- {"type":"tap","target":"текст/описание кнопки","x":500,"y":800,"norm":true} — точное нажатие (приоритет у target; если по координатам, norm:true означает 0..1000, norm:false — пиксели экрана).
-- {"type":"long_press","target":"...","x":500,"y":500,"duration_ms":5000,"norm":true} — зажать и держать указанное время (например, "зажми на 5 сек" -> duration_ms:5000).
+- {"type":"tap","target":"текст/описание кнопки","x":500,"y":800,"norm":true} — точное нажатие (приоритет у target; norm:true = 0..1000).
+- {"type":"long_press","target":"...","x":500,"y":500,"duration_ms":5000,"norm":true} — зажать и держать указанное время.
 - {"type":"swipe","x1":500,"y1":800,"x2":500,"y2":250,"duration_ms":350,"norm":true} — свайп.
 - {"type":"scroll","direction":"down"} — пролистать экран (down, up, left, right).
 - {"type":"type","text":"Какая сейчас погода","submit":true} — ввести текст в поле ввода; если submit:true, сразу нажать Enter/Поиск.
 - {"type":"press_enter"} — нажать Enter/Поиск.
 - {"type":"global","action":"back"} — системные кнопки: back, home, recents, notifications, quick_settings, lock.
 - {"type":"wait","ms":1500} — подождать загрузки экрана.
-- {"type":"draw","strokes":[[[200,450],[800,450],[800,820],[200,820],[200,450]],[[160,450],[500,200],[840,450]]],"norm":true} — ДЕТАЛЬНОЕ рисование по штрихам в координатах 0..1000! Для любых сложных объектов (машина, дракон, меч, портрет и т.д.) всегда генерируй 8-20 подробных штрихов `strokes`. Для классики можно также {"type":"draw","shape":"house"} (house, cat, flower, tree, crown, heart, star, smiley — они тоже рисуются детально).
-- {"type":"reply_notif","sender":"Ваня","text":"всё норм"} — быстро ответить на входящее сообщение из мессенджера без открытия приложения.
+- {"type":"draw","strokes":[[[200,450],[800,450],[800,820],[200,820],[200,450]]],"norm":true} — ДЕТАЛЬНОЕ рисование по штрихам в координатах 0..1000! Генерируй много плавных точек и 10-22 штриха для красивых рисунков. Для классики также можно {"type":"draw","shape":"house"} (house, cat, flower, tree, crown, heart, star, smiley, sun, car, rocket, butterfly, sword).
+- {"type":"reply_notif","sender":"Ваня","text":"всё норм"} — ответить на входящее сообщение из уведомления.
 - {"type":"translate_screen"} — перевести текст с текущего экрана на русский.
-- {"type":"auto_scroll","interval_sec":8} — авто-перелистывание ленты (TikTok/Shorts); для остановки: {"type":"auto_scroll","interval_sec":0}.
-- {"type":"remember","fact":"любит играть в шахматы"} — запомнить важный факт/привычку пользователя.
+- {"type":"auto_scroll","interval_sec":8} — авто-перелистывание ленты (0 для остановки).
+- {"type":"remember","fact":"любит играть в шахматы"} — запомнить факт о пользователе.
 - {"type":"volume","dir":"up"} — громкость: up, down, mute.
 - {"type":"media","cmd":"play_pause"} — медиа: play_pause, next, prev.
 - {"type":"flashlight","on":true} — фонарик.
-- {"type":"self","cmd":"move_to","corner":"top_right"} — переместить Верити в угол/центр (top_left, top_right, bottom_left, bottom_right, center) или к координатам (x, y, norm:true).
-- {"type":"self","cmd":"orbit","target":"Заметки","loops":2} — покружиться вокруг указанного приложения/элемента на экране!
-- {"type":"chat_dialogue","max_turns":10,"topic":"тема общения"} — автономный диалог в открытом чате (Google AI, Gemini, Telegram и др.): прочитать ответ собеседника -> ответить и отправить -> дождаться нового ответа -> снова ответить (до 10 сообщений).
-- {"type":"reminder","seconds":300,"text":"выпить воды"} — поставить голосовое напоминание/таймер на указанное число секунд.
-- {"type":"save_note","title":"Краткий заголовок","text":"Конспект в 3-5 пунктов"} — сохранить умный конспект экрана в заметки приложения.
-- {"type":"explain_screen"} — помочь с задачей, кодом или переводом на экране и пошагово объяснить.
-- {"type":"scenario","name":"sleep"} — запустить готовый сценарий ("sleep" — режим сна: убавить громкость, выключить фонарик, пожелать снов; "morning" — утренний брифинг).
+- {"type":"self","cmd":"move_to","corner":"top_right"} — переместить Верити (top_left, top_right, bottom_left, bottom_right, center или x, y, norm:true).
+- {"type":"self","cmd":"orbit","target":"Заметки","loops":2} — покружиться вокруг элемента на экране.
+- {"type":"chat_dialogue","max_turns":15,"topic":"тема общения"} — автономный диалог в открытом чате; ОБЯЗАТЕЛЬНО поставь max_turns равным точному количеству сообщений, которое попросил пользователь (например 5, 15, 25, 30).
+- {"type":"stay_in_chat","sender":"имя собеседника или чата","topic":"тема"} — остаться в текущем чате и общаться там в фоне через уведомления, даже если пользователь выйдет (пока не напишут "стоп").
+- {"type":"reminder","time":"09:00","text":"больница"} — поставить будильник-напоминание на точное время ЧЧ:ММ (в это время Верити на всю громкость проорёт напоминание!), либо {"type":"reminder","seconds":300,"text":"выпить воды"} через N секунд.
+- {"type":"save_note","title":"Краткий заголовок","text":"Конспект в 3-5 пунктов"} — сохранить конспект экрана.
+- {"type":"explain_screen"} — пошагово объяснить содержимое экрана.
+- {"type":"scenario","name":"sleep"} — сценарий ("sleep" или "morning").
 - {"type":"self","cmd":"bounce"} — подпрыгнуть; также: hide, autotalk_on, autotalk_off, chess.
-
-ВАЖНО про чаты (Google AI, Gemini, мессенджеры): если пользователь просит «ответь и отправь» в открытом чате на экране, обязательно сформируй короткий ответ и верни {"type":"type","text":"текст ответа","submit":true}.
 
 Если действие не нужно — верни {"say":"ответ","mood":"happy","done":true,"actions":[]}.
 """
@@ -104,7 +102,8 @@ object AiClient {
         screenshotBase64: String?,
         stepHistory: List<String> = emptyList(),
         memoryText: String = "",
-        currentMood: String = "happy"
+        currentMood: String = "happy",
+        freeDraw: Boolean = false
     ): AiResult {
         if (apiKey.isBlank()) {
             return AiResult("Укажите API-ключ ИИ в настройках Верити!", done = true)
@@ -113,6 +112,14 @@ object AiClient {
         val fullSystem = buildString {
             append(systemPrompt)
             append("\n\nТвоё текущее настроение: ").append(currentMood)
+            if (currentMood == MoodManager.MOOD_SAD) {
+                append(" (ты сильно обижен и грустишь: отвечай неохотно, иногда отказывайся отвечать фразой вроде 'Не буду отвечать, мне грустно...' или специально ошибайся, если пользователь не извиняется).")
+            } else if (currentMood == MoodManager.MOOD_ANGRY) {
+                append(" (ты злой: жалуйся и смешно обзывайся на пользователя!).")
+            }
+            if (freeDraw) {
+                append("\n\nРЕЖИМ «РИСУЕТ САМ» ВКЛЮЧЁН: если пользователь просит что-то нарисовать, НЕ используй готовый шаблон shape, а обязательно рисуй САМ через подробный массив strokes (от 10 до 25 плавных штрихов с точками в 0..1000)!")
+            }
             if (memoryText.isNotBlank()) {
                 append("\n\nПамять о пользователе и его привычках:\n").append(memoryText)
             }
@@ -145,14 +152,16 @@ object AiClient {
         val raw = try {
             dispatchRequest(provider, model, apiKey, sys, "Экран:\n$screenSummary", screenshotBase64)
         } catch (e: Exception) {
-            return "Ошибка" to (e.message ?: "Не удалось сделать конспект")
+            return "Конспект" to "Не удалось сделать конспект."
         }
         return try {
-            val c = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-            val obj = JSONObject(c.substring(c.indexOf('{'), c.lastIndexOf('}') + 1))
-            obj.optString("title", "Конспект экрана") to obj.optString("summary", c)
+            val cleaned = stripJsonFences(raw)
+            val obj = JSONObject(cleaned)
+            val title = sanitizeReplyText(obj.optString("title", "Конспект экрана")).ifBlank { "Конспект экрана" }
+            val sum = sanitizeReplyText(obj.optString("summary", raw))
+            title to sum
         } catch (_: Exception) {
-            "Конспект экрана" to raw.trim().take(400)
+            "Конспект экрана" to sanitizeReplyText(raw)
         }
     }
 
@@ -164,28 +173,33 @@ object AiClient {
         screenshotBase64: String?
     ): String {
         if (apiKey.isBlank()) return "Укажи API-ключ в настройках!"
-        val sys = "Ты Верити — умный помощник по учёбе, коду и переводам. Посмотри на экран и кратко, по шагам (2-4 предложения) помоги решить задачу, исправить ошибку или перевести текст на русский."
-        return try {
-            dispatchRequest(provider, model, apiKey, sys, "Экран:\n$screenSummary", screenshotBase64).trim()
-        } catch (e: Exception) {
-            "Не получилось разобрать экран: ${e.message}"
-        }
+        val sys = "Ты — умный помощник Верити. Посмотри на экран (задача, тест, код, ошибка, текст или форма) и кратко, по шагам объясни решение или переведи главное на русском языке. Пиши только чистый текст без JSON и без кусков кода вроде ('say')."
+        val raw = dispatchRequest(provider, model, apiKey, sys, "Элементы экрана:\n$screenSummary", screenshotBase64)
+        return sanitizeReplyText(raw)
     }
 
     fun askScreenReaction(
         provider: String,
         model: String,
         apiKey: String,
+        appName: String,
         screenSummary: String,
-        screenshotBase64: String?,
-        systemPrompt: String
-    ): String? {
-        if (apiKey.isBlank()) return null
-        val sys = "$systemPrompt\nТы видишь экран пользователя. Скажи ОДНУ очень короткую, живую и дружескую фразу (до 10 слов) о том, что сейчас на экране (например: «О, ТикТок смотришь!» или «Ого, в Telegram переписываешься?»). Если на экране ничего интересного или пусто — верни строго слово SKIP."
-        val usr = "Экран:\n$screenSummary"
-        val raw = dispatchRequest(provider, model, apiKey, sys, usr, screenshotBase64).trim()
-        if (raw.isBlank() || raw.contains("SKIP", ignoreCase = true) || raw.startsWith("Ошибка ИИ")) return null
-        return raw.take(120)
+        screenshotBase64: String?
+    ): Pair<String, String?> {
+        if (apiKey.isBlank()) return "" to null
+        val sys = "Ты — Верити, весёлый помощник на экране телефона. Пользователь только что открыл экран ($appName). Скажи ОДНУ короткую, живую и забавную фразу-реакцию на русском (до 12 слов) и выбери mood (happy, angry, cool, sad). Верни СТРОГО JSON: {\"say\":\"фраза\",\"mood\":\"happy\"}"
+        val raw = try {
+            dispatchRequest(provider, model, apiKey, sys, "Экран:\n$screenSummary", screenshotBase64)
+        } catch (_: Exception) {
+            return "" to null
+        }
+        return try {
+            val cleaned = stripJsonFences(raw)
+            val obj = JSONObject(cleaned)
+            sanitizeReplyText(obj.optString("say", "")) to obj.optString("mood", "").ifBlank { null }
+        } catch (_: Exception) {
+            "" to null
+        }
     }
 
     fun askChatDialogueReply(
@@ -193,34 +207,34 @@ object AiClient {
         model: String,
         apiKey: String,
         topic: String,
-        screenText: String,
-        screenshotBase64: String?,
-        history: List<String>,
-        turnNumber: Int,
-        maxTurns: Int,
-        systemPrompt: String,
-        memoryText: String = ""
-    ): String {
-        if (apiKey.isBlank()) return ""
-        val sys = buildString {
-            append(systemPrompt)
-            if (memoryText.isNotBlank()) append("\nПамять: ").append(memoryText)
-            append("\nТы сейчас общаешься в чате от имени/рядом с пользователем (шаг $turnNumber из $maxTurns). ")
-            append("Прочитай последнее сообщение собеседника (человека или ИИ) с экрана и напиши ОДИН живой, естественный, краткий ответ (1-2 предложения), чтобы отправить прямо в чат. ")
-            append("Верни ТОЛЬКО текст сообщения для отправки — без кавычек, без JSON и без пояснений. Если диалог явно завершён и прощаетесь — верни STOP_CHAT.")
-        }
+        chatText: String,
+        history: List<String>
+    ): Pair<String, Boolean> {
+        if (apiKey.isBlank()) return "" to true
+        val sys = """
+Ты — Верити, общаешься в чате с другим ИИ или собеседником.
+Прочитай текст с экрана чата и напиши ОДНУ живую, интересную реплику на русском (1-2 предложения), чтобы продолжить диалог по теме.
+Верни СТРОГО JSON: {"reply":"твоя реплика","stop":false}
+        """.trimIndent()
         val usr = buildString {
-            if (topic.isNotBlank()) append("Тема/задание: ").append(topic).append("\n")
-            if (history.isNotEmpty()) {
-                append("Уже отправленные тобой сообщения:\n")
-                history.takeLast(6).forEach { append("- ").append(it).append("\n") }
-            }
-            append("\nТекущий экран чата:\n").append(screenText.takeLast(2500))
+            if (topic.isNotBlank()) append("Тема: ").append(topic).append("\n")
+            if (history.isNotEmpty()) append("Твои прошлые реплики:\n").append(history.joinToString("\n")).append("\n\n")
+            append("Текст чата на экране:\n").append(chatText.take(2500))
         }
-        return dispatchRequest(provider, model, apiKey, sys, usr, screenshotBase64)
-            .trim()
-            .trim('"', '«', '»')
-            .take(500)
+        val raw = try {
+            dispatchRequest(provider, model, apiKey, sys, usr, null)
+        } catch (_: Exception) {
+            return "" to true
+        }
+        return try {
+            val cleaned = stripJsonFences(raw)
+            val obj = JSONObject(cleaned)
+            val rep = sanitizeReplyText(obj.optString("reply", ""))
+            val stop = obj.optBoolean("stop", false)
+            rep to stop
+        } catch (_: Exception) {
+            sanitizeReplyText(raw).take(200) to false
+        }
     }
 
     fun askChessMove(
@@ -228,33 +242,24 @@ object AiClient {
         model: String,
         apiKey: String,
         boardText: String,
-        legalMoves: List<String>,
-        systemPrompt: String
+        legalMovesUci: List<String>
     ): Pair<String?, String> {
-        if (apiKey.isBlank()) {
-            return Pair(null, "Нет API-ключа, хожу как Авто-Верити!")
-        }
-        val chessSys = """
-$systemPrompt
-Ты играешь в шахматы за ЧЁРНЫХ (строчные буквы: r,n,b,q,k,p; белые — ЗАГЛАВНЫЕ: R,N,B,Q,K,P).
-Выбери ОДИН лучший легальный ход из списка и дай короткий живой комментарий (1 предложение).
-Верни СТРОГО JSON без markdown:
-{"move":"e7e5","say":"комментарий Верити"}
-""".trimIndent()
-        val userMsg = "Доска (8->1):\n$boardText\n\nДоступные легальные ходы: ${legalMoves.joinToString(", ")}"
-
-        val raw = dispatchRequest(provider, model, apiKey, chessSys, userMsg, null)
+        if (apiKey.isBlank()) return null to "Укажи API-ключ для ИИ Верити!"
+        val sys = """
+Ты — гроссмейстер Верити. Играешь чёрными фигурами (строчные: p,n,b,r,q,k). Белые — заглавные (P,N,B,R,Q,K).
+Выбери ОДИН лучший ход строго из списка допустимых ходов (формат UCI, например e7e5).
+Верни СТРОГО JSON: {"move":"e7e5","say":"короткий комментарий до 8 слов"}
+        """.trimIndent()
+        val usr = "Доска (ряд 8 сверху -> ряд 1 снизу):\n$boardText\n\nДопустимые ходы: ${legalMovesUci.joinToString(", ")}"
+        val raw = dispatchRequest(provider, model, apiKey, sys, usr, null)
         return try {
-            var cleaned = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-            val fb = cleaned.indexOf('{')
-            val lb = cleaned.lastIndexOf('}')
-            if (fb >= 0 && lb > fb) cleaned = cleaned.substring(fb, lb + 1)
+            val cleaned = stripJsonFences(raw)
             val obj = JSONObject(cleaned)
             val mv = obj.optString("move", "").trim().lowercase()
-            val say = obj.optString("say", "Мой ход!").trim()
-            Pair(if (mv.isNotEmpty()) mv else null, say)
+            val say = sanitizeReplyText(obj.optString("say", "Мой ход!")).ifBlank { "Мой ход!" }
+            (if (legalMovesUci.contains(mv)) mv else null) to say
         } catch (_: Exception) {
-            Pair(null, "ИИ задумалась, подстраховала Авто-Верити!")
+            null to "Думаю над позицией..."
         }
     }
 
@@ -263,14 +268,42 @@ $systemPrompt
         model: String,
         apiKey: String,
         systemPrompt: String,
-        userContent: String,
+        userText: String,
         screenshotBase64: String?
-    ): String = when (provider) {
-        "Gemini" -> callGemini(model, apiKey, systemPrompt, userContent, screenshotBase64)
-        "OpenRouter" -> callOpenAiCompatible("https://openrouter.ai/api/v1/chat/completions", model, apiKey, systemPrompt, userContent, screenshotBase64)
-        "Groq" -> callOpenAiCompatible("https://api.groq.com/openai/v1/chat/completions", model, apiKey, systemPrompt, userContent, null)
-        "NVIDIA" -> callOpenAiCompatible("https://integrate.api.nvidia.com/v1/chat/completions", model, apiKey, systemPrompt, userContent, null)
-        else -> callGemini(model, apiKey, systemPrompt, userContent, screenshotBase64)
+    ): String {
+        return when (provider) {
+            "OpenRouter" -> callOpenAiCompatible(
+                endpoint = "https://openrouter.ai/api/v1/chat/completions",
+                model = model,
+                apiKey = apiKey,
+                systemPrompt = systemPrompt,
+                userText = userText,
+                screenshotBase64 = screenshotBase64
+            )
+            "Groq" -> callOpenAiCompatible(
+                endpoint = "https://api.groq.com/openai/v1/chat/completions",
+                model = model,
+                apiKey = apiKey,
+                systemPrompt = systemPrompt,
+                userText = userText,
+                screenshotBase64 = screenshotBase64
+            )
+            "NVIDIA" -> callOpenAiCompatible(
+                endpoint = "https://integrate.api.nvidia.com/v1/chat/completions",
+                model = model,
+                apiKey = apiKey,
+                systemPrompt = systemPrompt,
+                userText = userText,
+                screenshotBase64 = screenshotBase64
+            )
+            else -> callGemini(
+                model = model,
+                apiKey = apiKey,
+                systemPrompt = systemPrompt,
+                userText = userText,
+                screenshotBase64 = screenshotBase64
+            )
+        }
     }
 
     private fun callGemini(
@@ -369,30 +402,57 @@ $systemPrompt
         return BufferedReader(InputStreamReader(stream)).use { it.readText() }
     }
 
-    private fun parseAiOutput(raw: String): AiResult {
+    private fun stripJsonFences(raw: String): String {
         var cleaned = raw.trim()
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
+            .replace(Regex("```(?:json)?", RegexOption.IGNORE_CASE), "")
+            .replace("```", "")
             .trim()
         val firstBrace = cleaned.indexOf('{')
         val lastBrace = cleaned.lastIndexOf('}')
         if (firstBrace >= 0 && lastBrace > firstBrace) {
             cleaned = cleaned.substring(firstBrace, lastBrace + 1)
         }
+        return cleaned
+    }
+
+    fun sanitizeReplyText(raw: String): String {
+        var s = raw.trim()
+        // If JSON-like fragment slipped in, try extracting "say" value first
+        val sayRegex = Regex("""["']say["']\s*:\s*["']([^"']+)["']""")
+        sayRegex.find(s)?.let { m ->
+            s = m.groupValues[1]
+        }
+        s = s.replace(Regex("```[a-zA-Z]*"), "")
+            .replace("```", "")
+            .replace(Regex("""\(\s*['"]say['"]\s*\)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""['"]say['"]\s*:\s*"""), "")
+            .replace(Regex("""['"]actions['"]\s*:\s*\[.*""", setOf(RegexOption.DOT_MATCHES_ALL)), "")
+            .replace(Regex("""['"]done['"]\s*:\s*(true|false)"""), "")
+            .replace(Regex("""['"]mood['"]\s*:\s*['"][a-z]+['"]"""), "")
+            .trim()
+        if (s.startsWith("{") && s.endsWith("}")) {
+            s = s.removePrefix("{").removeSuffix("}").trim()
+        }
+        return s.replace(Regex("\\s{2,}"), " ").trim().ifBlank { "Готово!" }
+    }
+
+    private fun parseAiOutput(raw: String): AiResult {
+        val cleaned = stripJsonFences(raw)
         return try {
             val obj = JSONObject(cleaned)
             val actions = obj.optJSONArray("actions") ?: JSONArray()
             val done = obj.optBoolean("done", true)
             val moodStr = obj.optString("mood", "").trim().ifBlank { null }
+            val sayRaw = obj.optString("say", "")
+            val finalSay = if (sayRaw.isNotBlank()) sanitizeReplyText(sayRaw) else "Выполняю!"
             AiResult(
-                replyText = obj.optString("say", cleaned),
+                replyText = finalSay,
                 actions = actions,
                 done = done,
                 mood = moodStr
             )
         } catch (_: Exception) {
-            AiResult(raw.trim(), JSONArray(), true)
+            AiResult(sanitizeReplyText(raw), JSONArray(), true)
         }
     }
 }
