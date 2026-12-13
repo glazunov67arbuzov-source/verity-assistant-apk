@@ -2,10 +2,14 @@ package com.verity.assistant
 
 import android.app.Notification
 import android.app.RemoteInput
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationManagerCompat
 import java.util.concurrent.ConcurrentHashMap
 
 class VerityNotificationListener : NotificationListenerService() {
@@ -28,6 +32,15 @@ class VerityNotificationListener : NotificationListenerService() {
 
         @Volatile
         var lastSenderKey: String? = null
+
+        fun ensureRebind(ctx: Context) {
+            try {
+                val enabled = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
+                if (enabled && instance == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    requestRebind(ComponentName(ctx, VerityNotificationListener::class.java))
+                }
+            } catch (_: Exception) {}
+        }
 
         fun replyToSender(senderQuery: String, message: String): Boolean {
             val target = findReplyTarget(senderQuery) ?: return false
@@ -65,6 +78,7 @@ class VerityNotificationListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         if (instance === this) instance = null
+        ensureRebind(this)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -84,7 +98,6 @@ class VerityNotificationListener : NotificationListenerService() {
 
         val appName = friendlyAppName(pkg, notif.category) ?: return
 
-        // Ищем кнопку быстрого ответа (RemoteInput). У каналов в Telegram/WhatsApp её нет — так мы фильтруем каналы!
         var replyAction: Notification.Action? = null
         var replyInput: RemoteInput? = null
         val actions = notif.actions
@@ -99,7 +112,6 @@ class VerityNotificationListener : NotificationListenerService() {
             }
         }
 
-        // Только чаты (где есть возможность ответить), а не каналы/рассылки
         if (replyAction == null || replyInput == null) return
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty().lowercase()
         if (subText.contains("канал") || subText.contains("channel")) return
