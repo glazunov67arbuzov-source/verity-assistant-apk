@@ -1,15 +1,16 @@
 package com.verity.assistant
 
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.GridLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -53,11 +54,18 @@ class ChessActivity : AppCompatActivity() {
 
     private var selectedR = -1
     private var selectedC = -1
+    private var lastFromR = -1
+    private var lastFromC = -1
+    private var lastToR = -1
+    private var lastToC = -1
     private var legalTargets = listOf<Move>()
     private val history = mutableListOf<StateSnapshot>()
 
     private lateinit var statusBanner: TextView
     private lateinit var modeBadge: TextView
+    private lateinit var verityLiveBadge: TextView
+    private lateinit var capturedBlackTv: TextView
+    private lateinit var capturedWhiteTv: TextView
     private lateinit var grid: GridLayout
     private val cellViews = Array(8) { arrayOfNulls<TextView>(8) }
 
@@ -65,6 +73,8 @@ class ChessActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val curMood = MoodManager.getMood(this)
+        val d = resources.displayMetrics.density
         opponentMode = if (prefs.getString("chess_mode", "auto") == "ai") {
             OpponentMode.AI_VERITY
         } else {
@@ -73,8 +83,8 @@ class ChessActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#12141A"))
-            setPadding(24, 36, 24, 24)
+            background = MoodManager.makeRootBackground(curMood)
+            setPadding((14 * d).toInt(), (18 * d).toInt(), (14 * d).toInt(), (16 * d).toInt())
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
@@ -82,28 +92,23 @@ class ChessActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = 10
+                bottomMargin = (8 * d).toInt()
             }
         }
-        val mascot = ImageView(this).apply {
-            setImageResource(R.drawable.verity_mascot)
-            val sz = (44 * resources.displayMetrics.density).toInt()
-            layoutParams = LinearLayout.LayoutParams(sz, sz).apply { rightMargin = 12 }
-        }
         val title = TextView(this).apply {
-            text = "♟️ Шахматы с Верити"
-            textSize = 18f
+            text = "♟️ Шахматы"
+            textSize = 20f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FFD60A"))
+            setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val settingsBtn = Button(this).apply {
             text = "⚙️"
             textSize = 15f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#232836"))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = 8
+            background = MoodManager.makeGlassButton(curMood, d, 14f)
+            layoutParams = LinearLayout.LayoutParams((46 * d).toInt(), (40 * d).toInt()).apply {
+                rightMargin = (8 * d).toInt()
             }
             setOnClickListener { openChessSettingsDialog() }
         }
@@ -111,20 +116,32 @@ class ChessActivity : AppCompatActivity() {
             text = "✕"
             textSize = 14f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#232836"))
+            background = MoodManager.makeGlassButton(curMood, d, 14f)
+            layoutParams = LinearLayout.LayoutParams((46 * d).toInt(), (40 * d).toInt())
             setOnClickListener { finish() }
         }
-        header.addView(mascot)
         header.addView(title)
         header.addView(settingsBtn)
         header.addView(closeBtn)
         root.addView(header)
 
-        modeBadge = TextView(this).apply {
-            textSize = 12f
-            setTextColor(Color.parseColor("#93C5FD"))
+        verityLiveBadge = TextView(this).apply {
+            textSize = 11.5f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 10)
+            background = MoodManager.makeGlassButton(curMood, d, 99f)
+            setPadding((12 * d).toInt(), (5 * d).toInt(), (12 * d).toInt(), (5 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (6 * d).toInt()
+            }
+        }
+        root.addView(verityLiveBadge)
+        updateLiveVerityBadge()
+
+        modeBadge = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, (8 * d).toInt())
             setOnClickListener { openChessSettingsDialog() }
         }
         root.addView(modeBadge)
@@ -132,38 +149,72 @@ class ChessActivity : AppCompatActivity() {
 
         statusBanner = TextView(this).apply {
             text = "Твой ход (Белые)! Выбери фигуру."
-            textSize = 14f
+            textSize = 13.5f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1E222D"))
-                cornerRadius = 20f
-                setStroke(2, Color.parseColor("#FFD60A"))
-            }
-            setPadding(20, 16, 20, 16)
+            background = MoodManager.makeGlassCard(curMood, d, 18f)
+            setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = 18
+                bottomMargin = (10 * d).toInt()
             }
         }
         root.addView(statusBanner)
 
+        capturedBlackTv = TextView(this).apply {
+            text = "Взято чёрных: —"
+            textSize = 12f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (4 * d).toInt()
+            }
+        }
+        root.addView(capturedBlackTv)
+
         val dm = resources.displayMetrics
-        val boardPx = (dm.widthPixels - 48).coerceAtMost((dm.heightPixels * 0.54f).toInt())
+        val rankColW = (18 * d).toInt()
+        val boardPx = (dm.widthPixels - (36 * d).toInt() - rankColW).coerceAtMost((dm.heightPixels * 0.48f).toInt())
         val cellPx = boardPx / 8
+
+        val boardFrame = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = MoodManager.makeGlassCard(curMood, d, 16f)
+            setPadding((6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt(), (6 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (6 * d).toInt()
+            }
+        }
+
+        val boardWithRanks = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val ranksCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(rankColW, cellPx * 8)
+        }
+        for (r in 0 until 8) {
+            ranksCol.addView(TextView(this).apply {
+                text = "${8 - r}"
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#94A3B8"))
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(rankColW, cellPx)
+            })
+        }
 
         grid = GridLayout(this).apply {
             rowCount = 8
             columnCount = 8
-            layoutParams = LinearLayout.LayoutParams(cellPx * 8, cellPx * 8).apply {
-                bottomMargin = 20
-            }
+            layoutParams = LinearLayout.LayoutParams(cellPx * 8, cellPx * 8)
         }
 
         for (r in 0 until 8) {
             for (c in 0 until 8) {
                 val cell = TextView(this).apply {
                     gravity = Gravity.CENTER
-                    textSize = 24f
+                    textSize = 23f
                     layoutParams = GridLayout.LayoutParams().apply {
                         width = cellPx
                         height = cellPx
@@ -176,37 +227,71 @@ class ChessActivity : AppCompatActivity() {
                 grid.addView(cell)
             }
         }
-        root.addView(grid)
+
+        boardWithRanks.addView(ranksCol)
+        boardWithRanks.addView(grid)
+        boardFrame.addView(boardWithRanks)
+
+        val filesRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(rankColW, (2 * d).toInt(), 0, 0)
+        }
+        for (c in 0 until 8) {
+            filesRow.addView(TextView(this).apply {
+                text = "${'a' + c}"
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#94A3B8"))
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(cellPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+        }
+        boardFrame.addView(filesRow)
+        root.addView(boardFrame)
+
+        capturedWhiteTv = TextView(this).apply {
+            text = "Взято белых: —"
+            textSize = 12f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (10 * d).toInt()
+            }
+        }
+        root.addView(capturedWhiteTv)
 
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val undoBtn = Button(this).apply {
-            text = "↩️ Отменить"
+            text = "↩️ Назад"
+            textSize = 13f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#2A3142"))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
+            background = MoodManager.makeGlassButton(curMood, d, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = (5 * d).toInt() }
             setOnClickListener { undoMove() }
         }
         val cfgBtn = Button(this).apply {
             text = "⚙️ Режим"
+            textSize = 13f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#2A3142"))
+            background = MoodManager.makeGlassButton(curMood, d, 14f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = 6
-                rightMargin = 6
+                leftMargin = (5 * d).toInt()
+                rightMargin = (5 * d).toInt()
             }
             setOnClickListener { openChessSettingsDialog() }
         }
         val newBtn = Button(this).apply {
             text = "🔄 Новая"
+            textSize = 13f
             isAllCaps = false
-            setTextColor(Color.parseColor("#12141A"))
-            setBackgroundColor(Color.parseColor("#FFD60A"))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 6 }
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = MoodManager.makeGlassButton(curMood, d, 14f, highlight = true)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = (5 * d).toInt() }
             setOnClickListener { resetGame() }
         }
         controls.addView(undoBtn)
@@ -218,18 +303,44 @@ class ChessActivity : AppCompatActivity() {
         resetGame()
     }
 
+    override fun onResume() {
+        super.onResume()
+        updateLiveVerityBadge()
+    }
+
+    private fun updateLiveVerityBadge() {
+        if (FloatingVerityService.isRunning) {
+            verityLiveBadge.text = "🟢 Верити на экране — играем с ним вживую"
+            verityLiveBadge.setTextColor(Color.parseColor("#A7F3D0"))
+        } else {
+            verityLiveBadge.text = "⚪ Запусти Верити на экран, чтобы он играл с тобой вживую"
+            verityLiveBadge.setTextColor(Color.parseColor("#CBD5E1"))
+        }
+    }
+
+    private fun notifyScreenVerity(say: String) {
+        if (!FloatingVerityService.isRunning) return
+        try {
+            val intent = Intent(FloatingVerityService.ACTION_CHESS_EVENT).apply {
+                setPackage(packageName)
+                putExtra("say", say)
+            }
+            sendBroadcast(intent)
+        } catch (_: Exception) {}
+    }
+
     private fun updateModeBadge() {
         modeBadge.text = if (opponentMode == OpponentMode.AI_VERITY) {
-            "Режим: 🧠 ИИ Верити (через модель ИИ)  •  нажмите ⚙️"
+            "Режим: 🧠 ИИ Верити (через модель ИИ)  •  нажми ⚙️"
         } else {
-            "Режим: 🤖 Авто-Верити (быстрый движок)  •  нажмите ⚙️"
+            "Режим: 🤖 Авто-Верити (быстрый движок)  •  нажми ⚙️"
         }
     }
 
     private fun openChessSettingsDialog() {
         val options = arrayOf(
-            "🤖 Шахматы с Авто-Верити (встроенный быстрый движок)",
-            "🧠 Шахматы с ИИ Верити (ходит и комментирует через модель ИИ)"
+            "🤖 Авто-Верити (встроенный быстрый движок)",
+            "🧠 ИИ Верити (ходит и комментирует через ИИ)"
         )
         val checked = if (opponentMode == OpponentMode.AI_VERITY) 1 else 0
         AlertDialog.Builder(this)
@@ -268,12 +379,19 @@ class ChessActivity : AppCompatActivity() {
         epCol = -1
         selectedR = -1
         selectedC = -1
+        lastFromR = -1
+        lastFromC = -1
+        lastToR = -1
+        lastToC = -1
         legalTargets = emptyList()
         gameOver = false
         aiThinking = false
         history.clear()
-        statusBanner.text = "Твой ход (Белые)! Удачи, я играю за Чёрных ♟️"
+        statusBanner.text = "Твой ход (Белые)! Удачи ♟️"
         renderBoard()
+        if (FloatingVerityService.isRunning) {
+            notifyScreenVerity("Новая партия в шахматы! Я за чёрных, ходи!")
+        }
     }
 
     private fun undoMove() {
@@ -291,6 +409,10 @@ class ChessActivity : AppCompatActivity() {
         epCol = snap.epCol
         selectedR = -1
         selectedC = -1
+        lastFromR = -1
+        lastFromC = -1
+        lastToR = -1
+        lastToC = -1
         legalTargets = emptyList()
         gameOver = false
         statusBanner.text = "Ход отменён! Твой ход (Белые)."
@@ -306,18 +428,38 @@ class ChessActivity : AppCompatActivity() {
         append("  abcdefgh")
     }
 
+    private fun animatePieceAt(r: Int, c: Int, captured: Boolean) {
+        val cell = cellViews[r][c] ?: return
+        cell.scaleX = if (captured) 0.55f else 0.72f
+        cell.scaleY = if (captured) 0.55f else 0.72f
+        cell.alpha = 0.6f
+        cell.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(1f)
+            .setDuration(240L)
+            .setInterpolator(OvershootInterpolator(1.6f))
+            .start()
+    }
+
     private fun onCellClicked(r: Int, c: Int) {
         if (gameOver || aiThinking || !whiteTurn) return
 
         val chosenMove = legalTargets.firstOrNull { it.r2 == r && it.c2 == c }
         if (chosenMove != null) {
+            val wasCapture = board[chosenMove.r2][chosenMove.c2] != '.' || chosenMove.isEnPassant
             saveHistory()
             applyMove(board, castling, chosenMove)
+            lastFromR = chosenMove.r1
+            lastFromC = chosenMove.c1
+            lastToR = chosenMove.r2
+            lastToC = chosenMove.c2
             selectedR = -1
             selectedC = -1
             legalTargets = emptyList()
             whiteTurn = false
             renderBoard()
+            animatePieceAt(chosenMove.r2, chosenMove.c2, wasCapture)
 
             if (checkEndState(forWhite = false)) return
 
@@ -325,14 +467,13 @@ class ChessActivity : AppCompatActivity() {
             statusBanner.text = if (opponentMode == OpponentMode.AI_VERITY) {
                 "ИИ Верити анализирует позицию... 🧠"
             } else {
-                "Авто-Верити думает... 🤖"
+                "Верити думает над ходом... ♟️"
             }
 
             val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
             val provider = prefs.getString("ai_provider", "Gemini") ?: "Gemini"
             val model = prefs.getString("ai_model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
             val apiKey = prefs.getString("ai_key", "") ?: ""
-            val sysPrompt = prefs.getString("ai_prompt", "Ты Верити — весёлый и умный экранный помощник.") ?: ""
 
             thread {
                 var customBanner: String? = null
@@ -340,29 +481,43 @@ class ChessActivity : AppCompatActivity() {
                     val blackMoves = getLegalMoves(board, false, castling, epRow, epCol)
                     val moveMap = blackMoves.associateBy { it.toUci() }
                     val (uci, say) = AiClient.askChessMove(
-                        provider, model, apiKey, formatBoardText(), moveMap.keys.toList(), sysPrompt
+                        provider, model, apiKey, formatBoardText(), moveMap.keys.toList()
                     )
                     customBanner = say
                     val matched = uci?.let { moveMap[it] }
                     matched ?: findBestMove(board, castling, epRow, epCol, depth = 3)
                 } else {
+                    Thread.sleep(280L)
                     findBestMove(board, castling, epRow, epCol, depth = 3)
                 }
 
                 runOnUiThread {
                     aiThinking = false
+                    var aiCaptured = false
                     if (aiMove != null) {
+                        aiCaptured = board[aiMove.r2][aiMove.c2] != '.' || aiMove.isEnPassant
                         saveHistory()
                         applyMove(board, castling, aiMove)
+                        lastFromR = aiMove.r1
+                        lastFromC = aiMove.c1
+                        lastToR = aiMove.r2
+                        lastToC = aiMove.c2
                     }
                     whiteTurn = true
                     renderBoard()
+                    if (aiMove != null) animatePieceAt(aiMove.r2, aiMove.c2, aiCaptured)
+
                     if (!checkEndState(forWhite = true)) {
                         val inCheck = isKingInCheck(board, true)
-                        statusBanner.text = when {
+                        val msg = when {
                             inCheck -> "Шах тебе! ⚡ ${customBanner ?: "Твой ход."}"
-                            !customBanner.isNullOrBlank() -> customBanner
-                            else -> "Мой ход сделан! Теперь ты."
+                            !customBanner.isNullOrBlank() -> customBanner!!
+                            aiCaptured -> "Забрал фигуру! ♟️ Твой ход."
+                            else -> "Мой ход ${aiMove?.toUci() ?: ""}! Теперь ты."
+                        }
+                        statusBanner.text = msg
+                        if (inCheck || aiCaptured || !customBanner.isNullOrBlank()) {
+                            notifyScreenVerity(msg)
                         }
                     }
                 }
@@ -393,41 +548,80 @@ class ChessActivity : AppCompatActivity() {
         val moves = getLegalMoves(board, forWhite, castling, epRow, epCol)
         if (moves.isEmpty()) {
             gameOver = true
-            if (MoodManager.cheerUpFromGame(this)) { Toast.makeText(this, "Верити подбодрился от шахмат! 😊", Toast.LENGTH_SHORT).show() }
+            if (MoodManager.cheerUpFromGame(this)) {
+                Toast.makeText(this, "Верити подбодрился от шахмат! 😊", Toast.LENGTH_SHORT).show()
+            }
             val inCheck = isKingInCheck(board, forWhite)
-            statusBanner.text = when {
+            val msg = when {
                 inCheck && !forWhite -> "Мат! Ты победил Верити! 🏆"
-                inCheck && forWhite -> "Мат! Верити победила! 👑"
+                inCheck && forWhite -> "Мат! Верити победил! 👑"
                 else -> "Пат — ничья! 🤝"
             }
+            statusBanner.text = msg
+            notifyScreenVerity(msg)
             return true
         }
         return false
     }
 
+    private fun updateCapturedTray() {
+        val startCounts = mapOf('P' to 8, 'N' to 2, 'B' to 2, 'R' to 2, 'Q' to 1, 'p' to 8, 'n' to 2, 'b' to 2, 'r' to 2, 'q' to 1)
+        val cur = mutableMapOf<Char, Int>()
+        for (r in 0 until 8) for (c in 0 until 8) {
+            val p = board[r][c]
+            if (p != '.') cur[p] = (cur[p] ?: 0) + 1
+        }
+        val capBlack = StringBuilder()
+        for (ch in listOf('q', 'r', 'b', 'n', 'p')) {
+            val missing = (startCounts[ch] ?: 0) - (cur[ch] ?: 0)
+            repeat(missing.coerceAtLeast(0)) { capBlack.append(pieceSymbol(ch)) }
+        }
+        val capWhite = StringBuilder()
+        for (ch in listOf('Q', 'R', 'B', 'N', 'P')) {
+            val missing = (startCounts[ch] ?: 0) - (cur[ch] ?: 0)
+            repeat(missing.coerceAtLeast(0)) { capWhite.append(pieceSymbol(ch)) }
+        }
+        capturedBlackTv.text = "Твои трофеи: ${if (capBlack.isEmpty()) "—" else capBlack.toString()}"
+        capturedWhiteTv.text = "Трофеи Верити: ${if (capWhite.isEmpty()) "—" else capWhite.toString()}"
+    }
+
     private fun renderBoard() {
+        updateCapturedTray()
         val targetSet = legalTargets.map { it.r2 * 8 + it.c2 }.toSet()
+        val whiteInCheck = isKingInCheck(board, true)
+        val blackInCheck = isKingInCheck(board, false)
+
         for (r in 0 until 8) {
             for (c in 0 until 8) {
                 val cell = cellViews[r][c] ?: continue
                 val isLight = (r + c) % 2 == 0
                 val isSelected = r == selectedR && c == selectedC
                 val isTarget = (r * 8 + c) in targetSet
+                val isLast = (r == lastFromR && c == lastFromC) || (r == lastToR && c == lastToC)
+                val p = board[r][c]
+                val isCheckKing = (p == 'K' && whiteInCheck) || (p == 'k' && blackInCheck)
 
                 val bgColor = when {
-                    isSelected -> Color.parseColor("#FFD60A")
-                    isTarget -> Color.parseColor(if (board[r][c] != '.') "#B91C1C" else "#2E6F40")
-                    isLight -> Color.parseColor("#323846")
-                    else -> Color.parseColor("#1E222D")
+                    isCheckKing -> Color.parseColor("#DC2626")
+                    isSelected -> Color.parseColor("#F59E0B")
+                    isTarget && p != '.' -> Color.parseColor("#B91C1C")
+                    isLast && isLight -> Color.parseColor("#E9D699")
+                    isLast && !isLight -> Color.parseColor("#A48B4B")
+                    isLight -> Color.parseColor("#E6D5B8")
+                    else -> Color.parseColor("#8B6244")
                 }
                 cell.setBackgroundColor(bgColor)
-                val p = board[r][c]
-                cell.text = pieceSymbol(p)
-                cell.setTextColor(
-                    if (isSelected) Color.parseColor("#12141A")
-                    else if (p in 'A'..'Z') Color.parseColor("#FFF8DC")
-                    else Color.parseColor("#93C5FD")
-                )
+
+                if (isTarget && p == '.') {
+                    cell.text = "•"
+                    cell.setTextColor(Color.parseColor("#166534"))
+                } else {
+                    cell.text = pieceSymbol(p)
+                    cell.setTextColor(
+                        if (p in 'A'..'Z') Color.parseColor("#FFFFFF")
+                        else Color.parseColor("#14171F")
+                    )
+                }
             }
         }
     }
