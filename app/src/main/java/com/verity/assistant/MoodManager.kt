@@ -3,6 +3,7 @@ package com.verity.assistant
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import java.util.Locale
 
 object MoodManager {
@@ -11,12 +12,26 @@ object MoodManager {
     const val MOOD_COOL = "cool"
     const val MOOD_SAD = "sad"
 
+    const val THEME_GOLD = "gold"
+    const val THEME_RED = "red"
+    const val THEME_CYAN = "cyan"
+    const val THEME_BLUE = "blue"
+
     fun normalize(raw: String?): String {
         return when (raw?.lowercase(Locale.getDefault())?.trim()) {
-            MOOD_ANGRY, "сердитый", "злой", "красный", "red" -> MOOD_ANGRY
-            MOOD_COOL, "крутой", "roast", "циан", "cyan" -> MOOD_COOL
-            MOOD_SAD, "грустный", "печальный", "синий", "blue" -> MOOD_SAD
+            MOOD_ANGRY, "сердитый", "злой" -> MOOD_ANGRY
+            MOOD_COOL, "крутой", "roast" -> MOOD_COOL
+            MOOD_SAD, "грустный", "печальный" -> MOOD_SAD
             else -> MOOD_HAPPY
+        }
+    }
+
+    fun normalizeTheme(raw: String?): String {
+        return when (raw?.lowercase(Locale.getDefault())?.trim()) {
+            THEME_RED, "красный", MOOD_ANGRY -> THEME_RED
+            THEME_CYAN, "циан", MOOD_COOL -> THEME_CYAN
+            THEME_BLUE, "синий", MOOD_SAD -> THEME_BLUE
+            else -> THEME_GOLD
         }
     }
 
@@ -32,6 +47,19 @@ object MoodManager {
             .putString("verity_mood", norm)
             .apply()
         VerityWidgetHelper.updateAllWidgets(ctx)
+    }
+
+    fun getThemeColor(ctx: Context): String {
+        val prefs = ctx.getSharedPreferences("verity_prefs", Context.MODE_PRIVATE)
+        return normalizeTheme(prefs.getString("verity_theme_color", THEME_GOLD))
+    }
+
+    fun setThemeColor(ctx: Context, theme: String) {
+        val norm = normalizeTheme(theme)
+        ctx.getSharedPreferences("verity_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("verity_theme_color", norm)
+            .apply()
     }
 
     fun getIdleDrawable(mood: String): Int = when (normalize(mood)) {
@@ -56,10 +84,10 @@ object MoodManager {
     }
 
     fun getHint(mood: String): String = when (normalize(mood)) {
-        MOOD_ANGRY -> "Разозлился! Будет ворчать и обзываться, пока не задобришь."
+        MOOD_ANGRY -> "Разозлился! Будет ворчать и обзываться."
         MOOD_COOL -> "На стиле и раздаёт факты!"
-        MOOD_SAD -> "Обиделся и грустит... Может не отвечать. Подбодри игрой!"
-        else -> "В отличном настроении! Готов помогать."
+        MOOD_SAD -> "Обиделся и грустит... Подбодри игрой!"
+        else -> "В отличном настроении!"
     }
 
     fun getColorHex(mood: String): String = when (normalize(mood)) {
@@ -69,88 +97,110 @@ object MoodManager {
         else -> "#FFFFFF"
     }
 
-    // ==================== WHITE-ACCENT GLASS PALETTE BY MOOD ====================
+    // ==================== FROSTED GLASS PALETTE BY THEME COLOR ====================
 
-    fun getRootTopHex(mood: String): String = when (normalize(mood)) {
-        MOOD_ANGRY -> "#1D1014"
-        MOOD_COOL -> "#0E1821"
-        MOOD_SAD -> "#0F1422"
-        else -> "#181816"
+    fun getGlassCardTopHex(theme: String): String = when (normalizeTheme(theme)) {
+        THEME_RED -> "#38EF4444"
+        THEME_CYAN -> "#3822D3EE"
+        THEME_BLUE -> "#383B82F6"
+        else -> "#36FFFFFF"
     }
 
-    fun getRootBottomHex(mood: String): String = when (normalize(mood)) {
-        MOOD_ANGRY -> "#0C090B"
-        MOOD_COOL -> "#080D12"
-        MOOD_SAD -> "#080A12"
-        else -> "#0B0C10"
+    fun getGlassCardMidHex(theme: String): String = when (normalizeTheme(theme)) {
+        THEME_RED -> "#20451A22"
+        THEME_CYAN -> "#20163442"
+        THEME_BLUE -> "#20172542"
+        else -> "#222A2E38"
     }
 
-    fun getGlassCardTopHex(mood: String): String = when (normalize(mood)) {
-        MOOD_ANGRY -> "#30F87171"
-        MOOD_COOL -> "#2E38BDF8"
-        MOOD_SAD -> "#2E60A5FA"
-        else -> "#28FFFFFF"
+    fun getGlassCardBottomHex(theme: String): String = when (normalizeTheme(theme)) {
+        THEME_RED -> "#1C1A0E12"
+        THEME_CYAN -> "#1C0E1B24"
+        THEME_BLUE -> "#1C0F1626"
+        else -> "#1C161920"
     }
 
-    fun getGlassCardBottomHex(mood: String): String = when (normalize(mood)) {
-        MOOD_ANGRY -> "#1A181216"
-        MOOD_COOL -> "#1A0F1A24"
-        MOOD_SAD -> "#1A101628"
-        else -> "#1C1E2430"
+    fun getGlassStrokeHex(theme: String): String = when (normalizeTheme(theme)) {
+        THEME_RED -> "#BBFCA5A5"
+        THEME_CYAN -> "#BBA5F3FC"
+        THEME_BLUE -> "#BB93C5FD"
+        else -> "#BBFFFFFF"
     }
 
-    fun getGlassStrokeHex(mood: String): String = when (normalize(mood)) {
-        MOOD_ANGRY -> "#88FCA5A5"
-        MOOD_COOL -> "#88BAE6FD"
-        MOOD_SAD -> "#8893C5FD"
-        else -> "#88FFFFFF"
+    fun getGlassMenuBgTopHex(theme: String): String = when (normalizeTheme(theme)) {
+        THEME_RED -> "#D93A1820"
+        THEME_CYAN -> "#D917313E"
+        THEME_BLUE -> "#D917243E"
+        else -> "#D9262B35"
     }
 
-    fun getGlassMenuBgHex(mood: String): String = when (normalize(mood)) {
-        MOOD_ANGRY -> "#EA1B1014"
-        MOOD_COOL -> "#EA0D1922"
-        MOOD_SAD -> "#EA0E1322"
-        else -> "#EA151820"
+    fun getGlassMenuBgBottomHex(theme: String): String = when (normalizeTheme(theme)) {
+        THEME_RED -> "#E81A0E12"
+        THEME_CYAN -> "#E80E1822"
+        THEME_BLUE -> "#E80F1424"
+        else -> "#E814171F"
     }
 
-    fun getGlassButtonBgHex(mood: String): String = when (normalize(mood)) {
-        MOOD_ANGRY -> "#26F87171"
-        MOOD_COOL -> "#2638BDF8"
-        MOOD_SAD -> "#2660A5FA"
-        else -> "#26FFFFFF"
+    fun getGlowOrbHex(theme: String): String = when (normalizeTheme(theme)) {
+        THEME_RED -> "#36EF4444"
+        THEME_CYAN -> "#3622D3EE"
+        THEME_BLUE -> "#363B82F6"
+        else -> "#2CFFF3C4"
     }
 
-    fun makeRootBackground(mood: String): GradientDrawable {
-        return GradientDrawable(
+    fun makeRootBackground(theme: String): LayerDrawable {
+        val t = normalizeTheme(theme)
+        val base = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(
-                Color.parseColor(getRootTopHex(mood)),
-                Color.parseColor(getRootBottomHex(mood))
+                Color.parseColor("#11141B"),
+                Color.parseColor("#0A0C10")
             )
         )
+        val orb = GradientDrawable().apply {
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = 720f
+            setGradientCenter(0.5f, 0.22f)
+            colors = intArrayOf(
+                Color.parseColor(getGlowOrbHex(t)),
+                Color.parseColor("#000A0C10")
+            )
+        }
+        return LayerDrawable(arrayOf(base, orb))
     }
 
-    fun makeGlassCard(mood: String, density: Float, radiusDp: Float = 24f): GradientDrawable {
+    fun makeGlassCard(theme: String, density: Float, radiusDp: Float = 24f): GradientDrawable {
+        val t = normalizeTheme(theme)
         return GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(
-                Color.parseColor(getGlassCardTopHex(mood)),
-                Color.parseColor(getGlassCardBottomHex(mood))
+                Color.parseColor(getGlassCardTopHex(t)),
+                Color.parseColor(getGlassCardMidHex(t)),
+                Color.parseColor(getGlassCardBottomHex(t))
             )
         ).apply {
             cornerRadius = radiusDp * density
-            setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor(getGlassStrokeHex(mood)))
+            setStroke((1.25f * density).toInt().coerceAtLeast(1), Color.parseColor(getGlassStrokeHex(t)))
         }
     }
 
-    fun makeGlassButton(mood: String, density: Float, radiusDp: Float = 16f, highlight: Boolean = false): GradientDrawable {
-        val top = if (highlight) "#4DFFFFFF" else getGlassButtonBgHex(mood)
-        val bot = if (highlight) "#22FFFFFF" else "#181A2230"
-        val stroke = if (highlight) "#CCFFFFFF" else getGlassStrokeHex(mood)
-        return GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.parseColor(top), Color.parseColor(bot))
-        ).apply {
+    fun makeGlassButton(theme: String, density: Float, radiusDp: Float = 99f, highlight: Boolean = false): GradientDrawable {
+        val t = normalizeTheme(theme)
+        val colors = if (highlight) {
+            when (t) {
+                THEME_RED -> intArrayOf(Color.parseColor("#66FCA5A5"), Color.parseColor("#33EF4444"), Color.parseColor("#221E1216"))
+                THEME_CYAN -> intArrayOf(Color.parseColor("#66A5F3FC"), Color.parseColor("#3322D3EE"), Color.parseColor("#220E1D26"))
+                THEME_BLUE -> intArrayOf(Color.parseColor("#6693C5FD"), Color.parseColor("#333B82F6"), Color.parseColor("#22101829"))
+                else -> intArrayOf(Color.parseColor("#66FFFFFF"), Color.parseColor("#38FFFFFF"), Color.parseColor("#22FFFFFF"))
+            }
+        } else {
+            intArrayOf(
+                Color.parseColor("#28FFFFFF"),
+                Color.parseColor("#14FFFFFF")
+            )
+        }
+        val stroke = if (highlight) "#E6FFFFFF" else getGlassStrokeHex(t)
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
             cornerRadius = radiusDp * density
             setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor(stroke))
         }
