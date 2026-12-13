@@ -453,9 +453,26 @@ class VerityAccessibilityService : AccessibilityService() {
             for (poly in strokesList) {
                 if (poly.size < 2) continue
                 val p = Path()
-                p.moveTo(toScreenX(poly[0].first, normalized), toScreenY(poly[0].second, normalized))
-                for (i in 1 until poly.size) {
-                    p.lineTo(toScreenX(poly[i].first, normalized), toScreenY(poly[i].second, normalized))
+                val sx = toScreenX(poly[0].first, normalized)
+                val sy = toScreenY(poly[0].second, normalized)
+                p.moveTo(sx, sy)
+                if (poly.size == 2) {
+                    p.lineTo(toScreenX(poly[1].first, normalized), toScreenY(poly[1].second, normalized))
+                } else {
+                    var prevX = sx
+                    var prevY = sy
+                    for (i in 1 until poly.size - 1) {
+                        val curX = toScreenX(poly[i].first, normalized)
+                        val curY = toScreenY(poly[i].second, normalized)
+                        val midX = (prevX + curX) / 2f
+                        val midY = (prevY + curY) / 2f
+                        p.quadTo(prevX, prevY, midX, midY)
+                        prevX = curX
+                        prevY = curY
+                    }
+                    val lastX = toScreenX(poly.last().first, normalized)
+                    val lastY = toScreenY(poly.last().second, normalized)
+                    p.quadTo(prevX, prevY, lastX, lastY)
                 }
                 strokes.add(p)
             }
@@ -532,6 +549,46 @@ class VerityAccessibilityService : AccessibilityService() {
                         pts.add(Pair(cx + (rad * cos(angle)).toFloat(), cy + (rad * sin(angle)).toFloat()))
                     }
                     strokes.add(polyPath(pts))
+                }
+                "sun" -> {
+                    strokes.add(circlePath(cx, cy, r * 0.48f))
+                    for (k in 0 until 12) {
+                        val ang = Math.toRadians((k * 30).toDouble())
+                        val x1 = cx + (r * 0.62f * cos(ang)).toFloat()
+                        val y1 = cy + (r * 0.62f * sin(ang)).toFloat()
+                        val x2 = cx + (r * 1.05f * cos(ang)).toFloat()
+                        val y2 = cy + (r * 1.05f * sin(ang)).toFloat()
+                        strokes.add(polyPath(listOf(x1 to y1, x2 to y2)))
+                    }
+                }
+                "car" -> {
+                    strokes.add(polyPath(listOf(cx - r * 1.05f to cy + r * 0.35f, cx - r * 1.05f to cy - r * 0.05f, cx - r * 0.62f to cy - r * 0.08f, cx - r * 0.38f to cy - r * 0.55f, cx + r * 0.42f to cy - r * 0.55f, cx + r * 0.68f to cy - r * 0.05f, cx + r * 1.05f to cy, cx + r * 1.05f to cy + r * 0.35f, cx - r * 1.05f to cy + r * 0.35f)))
+                    strokes.add(circlePath(cx - r * 0.58f, cy + r * 0.42f, r * 0.26f))
+                    strokes.add(circlePath(cx + r * 0.58f, cy + r * 0.42f, r * 0.26f))
+                    strokes.add(polyPath(listOf(cx - r * 0.32f to cy - r * 0.45f, cx + r * 0.36f to cy - r * 0.45f, cx + r * 0.52f to cy - r * 0.1f, cx - r * 0.48f to cy - r * 0.1f, cx - r * 0.32f to cy - r * 0.45f)))
+                }
+                "rocket" -> {
+                    strokes.add(polyPath(listOf(cx to cy - r * 1.15f, cx - r * 0.35f to cy - r * 0.35f, cx - r * 0.35f to cy + r * 0.55f, cx + r * 0.35f to cy + r * 0.55f, cx + r * 0.35f to cy - r * 0.35f, cx to cy - r * 1.15f)))
+                    strokes.add(polyPath(listOf(cx - r * 0.35f to cy + r * 0.15f, cx - r * 0.72f to cy + r * 0.65f, cx - r * 0.35f to cy + r * 0.55f)))
+                    strokes.add(polyPath(listOf(cx + r * 0.35f to cy + r * 0.15f, cx + r * 0.72f to cy + r * 0.65f, cx + r * 0.35f to cy + r * 0.55f)))
+                    strokes.add(circlePath(cx, cy - r * 0.22f, r * 0.18f))
+                    strokes.add(polyPath(listOf(cx - r * 0.2f to cy + r * 0.6f, cx to cy + r * 1.15f, cx + r * 0.2f to cy + r * 0.6f)))
+                }
+                "butterfly" -> {
+                    strokes.add(polyPath(listOf(cx to cy - r * 0.55f, cx to cy + r * 0.65f)))
+                    strokes.add(polyPath(listOf(cx to cy - r * 0.55f, cx - r * 0.28f to cy - r * 0.9f)))
+                    strokes.add(polyPath(listOf(cx to cy - r * 0.55f, cx + r * 0.28f to cy - r * 0.9f)))
+                    strokes.add(circlePath(cx - r * 0.52f, cy - r * 0.25f, r * 0.42f))
+                    strokes.add(circlePath(cx + r * 0.52f, cy - r * 0.25f, r * 0.42f))
+                    strokes.add(circlePath(cx - r * 0.42f, cy + r * 0.35f, r * 0.30f))
+                    strokes.add(circlePath(cx + r * 0.42f, cy + r * 0.35f, r * 0.30f))
+                }
+                "sword" -> {
+                    strokes.add(polyPath(listOf(cx to cy - r * 1.2f, cx - r * 0.14f to cy - r * 0.85f, cx - r * 0.14f to cy + r * 0.45f, cx + r * 0.14f to cy + r * 0.45f, cx + r * 0.14f to cy - r * 0.85f, cx to cy - r * 1.2f)))
+                    strokes.add(polyPath(listOf(cx to cy - r * 0.95f, cx to cy + r * 0.4f)))
+                    strokes.add(polyPath(listOf(cx - r * 0.55f to cy + r * 0.45f, cx + r * 0.55f to cy + r * 0.45f, cx + r * 0.55f to cy + r * 0.58f, cx - r * 0.55f to cy + r * 0.58f, cx - r * 0.55f to cy + r * 0.45f)))
+                    strokes.add(polyPath(listOf(cx - r * 0.1f to cy + r * 0.58f, cx - r * 0.1f to cy + r * 1.05f, cx + r * 0.1f to cy + r * 1.05f, cx + r * 0.1f to cy + r * 0.58f)))
+                    strokes.add(circlePath(cx, cy + r * 1.15f, r * 0.14f))
                 }
                 "circle" -> strokes.add(circlePath(cx, cy, r))
                 else -> {
