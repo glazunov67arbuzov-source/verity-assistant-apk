@@ -954,7 +954,7 @@ class FloatingVerityService : Service() {
                 val p = it.split(":")
                 "%02d:%02d".format(p[0].toIntOrNull()?.coerceIn(0, 23) ?: 9, p[1].toIntOrNull()?.coerceIn(0, 59) ?: 0)
             }
-            val label = query.replace(Regex("(?i)(напомни|поставь|напоминание|будильник|в\s*\d{1,2}:\d{2}|\d{1,2}:\d{2}|:)"), "").trim().ifBlank { "Напоминание!" }
+            val label = query.replace(Regex("""(?i)(напомни|поставь|напоминание|будильник|в\s*\d{1,2}:\d{2}|\d{1,2}:\d{2}|:)"""), "").trim().ifBlank { "Напоминание!" }
             saveClockReminder(timeStr, label)
             speak("⏰ Записала напоминание на $timeStr: «$label». В это время разбужу тебя на всю громкость!", 4500L)
             return
