@@ -97,7 +97,7 @@ class GamesActivity : AppCompatActivity() {
             }
         }
         verityAvatar = ImageView(this).apply {
-            setImageResource(MoodManager.getIdleDrawable(curMood))
+            setImageResource(MoodManager.getIdleDrawable(MoodManager.getMood(this@GamesActivity)))
             val sz = (44 * d).toInt()
             layoutParams = LinearLayout.LayoutParams(sz, sz).apply { rightMargin = (10 * d).toInt() }
         }
@@ -168,7 +168,7 @@ class GamesActivity : AppCompatActivity() {
         verityComment.text = text
         verityAvatar.setImageResource(R.drawable.verity_mascot_talk)
         handler.postDelayed({
-            try { verityAvatar.setImageResource(MoodManager.getIdleDrawable(curMood)) } catch (_: Exception) {}
+            try { verityAvatar.setImageResource(MoodManager.getIdleDrawable(MoodManager.getMood(this@GamesActivity))) } catch (_: Exception) {}
         }, 700L)
     }
 
@@ -513,7 +513,7 @@ class GamesActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val target = ImageView(this).apply {
-            setImageResource(MoodManager.getIdleDrawable(curMood))
+            setImageResource(MoodManager.getIdleDrawable(MoodManager.getMood(this@GamesActivity)))
             val sz = (64 * d).toInt()
             layoutParams = FrameLayout.LayoutParams(sz, sz)
             visibility = View.INVISIBLE
