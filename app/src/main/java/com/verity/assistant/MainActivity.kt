@@ -1315,8 +1315,8 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { copyText("Шаблон промпта", template) }
         })
         layout.addView(TextView(this).apply {
-            text = "
-Пример заполненного промпта:"
+            text = "Пример заполненного промпта:"
+            setPadding(0, 16, 0, 0)
             textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
         })
