@@ -75,7 +75,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
         }
         val verBadge = TextView(this).apply {
-            text = "v4.7"
+            text = "v4.7.1"
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
