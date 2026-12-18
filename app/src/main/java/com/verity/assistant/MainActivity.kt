@@ -69,13 +69,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val title = TextView(this).apply {
-            text = "Верити Ассистент"
+            text = CharacterManager.getActiveCharacter(this@MainActivity)?.name?.takeIf { it.isNotBlank() } ?: "Верити Ассистент"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
         }
         val verBadge = TextView(this).apply {
-            text = "v4.6.2"
+            text = "v4.7"
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -1134,8 +1134,8 @@ class MainActivity : AppCompatActivity() {
         val fishModelSpinner = Spinner(this)
         val fishModels = FishAudioClient.PRESET_MODELS + listOf("Своя модель...")
         val fishModelInput = EditText(this).apply {
-            hint = "s1 / speech-1.6 / speech-1.5"
-            setText(prefs.getString("fish_model", "s1"))
+            hint = "s3-pro-free / s1 / speech-1.6 / speech-1.5"
+            setText(prefs.getString("fish_model", "s3-pro-free"))
         }
         fishModelSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, fishModels)
         val curM = fishModelInput.text.toString().trim()
@@ -1187,7 +1187,7 @@ class MainActivity : AppCompatActivity() {
                 val engine = if (engineSpinner.selectedItemPosition == 1) "fish" else "tts"
                 prefs.edit()
                     .putString("voice_engine", engine)
-                    .putString("fish_model", fishModelInput.text.toString().trim().ifBlank { "s1" })
+                    .putString("fish_model", fishModelInput.text.toString().trim().ifBlank { "s3-pro-free" })
                     .putString("fish_api_key", fishKeyInput.text.toString().trim())
                     .putString("fish_voice_id", fishVoiceInput.text.toString().trim())
                     .apply()
@@ -1272,6 +1272,7 @@ class MainActivity : AppCompatActivity() {
                     startService(Intent(this, FloatingVerityService::class.java))
                 }
                 Toast.makeText(this, "Возвращён стандартный Верити", Toast.LENGTH_SHORT).show()
+                openCharactersDialog()
             }
         }
 
@@ -1303,6 +1304,7 @@ class MainActivity : AppCompatActivity() {
                             startService(Intent(this@MainActivity, FloatingVerityService::class.java))
                         }
                         Toast.makeText(this@MainActivity, "Выбран: $cname", Toast.LENGTH_SHORT).show()
+                        openCharactersDialog()
                     }
                 }
                 val delBtn = Button(this).apply {
@@ -1320,6 +1322,7 @@ class MainActivity : AppCompatActivity() {
                             startService(Intent(this@MainActivity, FloatingVerityService::class.java))
                         }
                         Toast.makeText(this@MainActivity, "Удалён: $cname", Toast.LENGTH_SHORT).show()
+                        openCharactersDialog()
                     }
                 }
                 row.addView(selectBtn)
