@@ -292,7 +292,8 @@ class FloatingVerityService : Service() {
                             prefs.edit().putLong("last_remote_msg_ts", maxId).apply()
                             handler.post {
                                 if (!isRunning) return@post
-                                for ((_, msgText, msgMood) in candidates) {
+                                try {
+                                    for ((_, msgText, msgMood) in candidates) {
                                     if (msgMood.isNotBlank()) {
                                         MoodManager.setMood(this@FloatingVerityService, msgMood)
                                         if (::mascotView.isInitialized && !isTtsSpeaking) {
@@ -300,6 +301,9 @@ class FloatingVerityService : Service() {
                                         }
                                     }
                                     speak(msgText, interrupt = false)
+                                    }
+                                } catch (e: Throwable) {
+                                    CrashLogger.record(this@FloatingVerityService, "remoteSyncRunnable", e)
                                 }
                             }
                         }
@@ -425,7 +429,7 @@ class FloatingVerityService : Service() {
         try { initTts() } catch (e: Throwable) { CrashLogger.record(this, "initTts", e) }
         if (autoTalkEnabled) {
             try {
-                speak("Привет! Я Верити 4.6 — стекло, напоминания, свой голос и персонажи!", 3800L)
+                speak("Привет! Я Верити 4.6.2 — стекло, напоминания, свой голос и персонажи!", 3800L)
             } catch (e: Throwable) {
                 CrashLogger.record(this, "initialSpeak", e)
             }
@@ -574,10 +578,14 @@ class FloatingVerityService : Service() {
                     if (now - lastWallBumpTime > 1800L) {
                         lastWallBumpTime = now
                         wallBumpCount++
-                        if (wallBumpCount >= 2) {
-                            MoodManager.setMood(this@FloatingVerityService, MoodManager.MOOD_ANGRY)
+                        try {
+                            if (wallBumpCount >= 2) {
+                                MoodManager.setMood(this@FloatingVerityService, MoodManager.MOOD_ANGRY)
+                            }
+                            speak(wallBumpPhrases.random(), 2400L)
+                        } catch (e: Throwable) {
+                            CrashLogger.record(this@FloatingVerityService, "wallBump", e)
                         }
-                        speak(wallBumpPhrases.random(), 2400L)
                     }
                 }
 
@@ -689,12 +697,17 @@ class FloatingVerityService : Service() {
                         isTtsSpeaking = true
                     }
                     override fun onDone(utteranceId: String?) {
-                        if (tts?.isSpeaking != true) {
-                            isTtsSpeaking = false
-                            handler.post {
-                                if (::mascotView.isInitialized && talkAnimRunnable == null) {
-                                    applyIdleSprite()
+                        handler.post {
+                            try {
+                                val still = try { tts?.isSpeaking == true } catch (_: Throwable) { false }
+                                if (!still) {
+                                    isTtsSpeaking = false
+                                    if (::mascotView.isInitialized && talkAnimRunnable == null) {
+                                        applyIdleSprite()
+                                    }
                                 }
+                            } catch (_: Throwable) {
+                                isTtsSpeaking = false
                             }
                         }
                     }
@@ -706,7 +719,7 @@ class FloatingVerityService : Service() {
                         isTtsSpeaking = false
                     }
                     override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                        if (tts?.isSpeaking != true) isTtsSpeaking = false
+                        isTtsSpeaking = false
                     }
                 })
                 ttsReady = true
@@ -741,8 +754,7 @@ class FloatingVerityService : Service() {
                 val mode = if (first) initialMode else TextToSpeech.QUEUE_ADD
                 val res = engine.speak(chunk, mode, null, "verity_utt_${System.nanoTime()}")
                 if (res == TextToSpeech.ERROR) {
-                    pendingTtsQueue.addLast(clean.substring(idx).trim())
-                    initTts()
+                    CrashLogger.record(this, "enqueueTtsChunks", IllegalStateException("TTS speak returned ERROR"))
                     return
                 }
                 first = false
@@ -803,7 +815,7 @@ class FloatingVerityService : Service() {
                 return
             }
         }
-        applyIdleSprite(mood)
+        mascotView.setImageResource(MoodManager.getIdleDrawable(mood))
     }
 
     private fun startIdleBlinkLoopIfNeeded() {
@@ -1006,9 +1018,17 @@ class FloatingVerityService : Service() {
     }
 
     private fun showSpeechBubble(text: String, durationMs: Long = 4000L) {
+        try {
+            showSpeechBubbleSafe(text, durationMs)
+        } catch (e: Throwable) {
+            CrashLogger.record(this, "showSpeechBubble", e)
+        }
+    }
+
+    private fun showSpeechBubbleSafe(text: String, durationMs: Long = 4000L) {
         hideSpeechBubble()
         val d = resources.displayMetrics.density
-        val curTheme = MoodManager.getThemeColor(this)
+        val curMood = MoodManager.getMood(this)
         val bg = if (isReminderAlarmActive) {
             GradientDrawable().apply {
                 setColor(Color.parseColor("#F07F1D1D"))
@@ -1016,7 +1036,7 @@ class FloatingVerityService : Service() {
                 setStroke((1.5f * d).toInt().coerceAtLeast(2), Color.WHITE)
             }
         } else {
-            val strokeCol = Color.parseColor(MoodManager.getColorHex(curTheme))
+            val strokeCol = Color.parseColor(MoodManager.getColorHex(curMood))
             GradientDrawable().apply {
                 setColor(Color.parseColor("#E80B101D"))
                 cornerRadius = 22f * d
