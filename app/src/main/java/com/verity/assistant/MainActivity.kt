@@ -1,6 +1,8 @@
 package com.verity.assistant
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -441,6 +443,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         addActionBtn("✨ ИИ, Модель, API-ключ и Промпт") { openAiSettingsDialog() }
+        addActionBtn("🎙️ Озвучка и Fish Audio (свой голос)") { openVoiceSettingsDialog() }
+        addActionBtn("🎭 Персонажи (ZIP / клеточки JSON + Промпты)") { openCharactersDialog() }
         addActionBtn("🔐 Разрешения и Защита от закрытия") { openPermissionsFlow() }
         addActionBtn("📱 Виджеты на рабочий стол (3 размера)") { openWidgetInfoDialog() }
 
@@ -784,8 +788,13 @@ class MainActivity : AppCompatActivity() {
 
         val keyLabel = TextView(this).apply { text = "API-ключ:"; textSize = 13f; setPadding(0, 16, 0, 0) }
         val keyInput = EditText(this).apply {
-            hint = "AIza... / sk-or-... / gsk_... / nvapi-..."
+            hint = "AIza... / sk-... / gsk_... / nvapi-..."
             setText(prefs.getString("ai_key", ""))
+        }
+        val customUrlLabel = TextView(this).apply { text = "Custom Endpoint URL (только для Custom OpenAI API):"; textSize = 12f; setPadding(0, 12, 0, 0) }
+        val customUrlInput = EditText(this).apply {
+            hint = "https://your-server/v1/chat/completions"
+            setText(prefs.getString("ai_custom_url", ""))
         }
 
         val tutorialBtn = Button(this).apply {
@@ -814,6 +823,8 @@ class MainActivity : AppCompatActivity() {
         layout.addView(customModelInput)
         layout.addView(keyLabel)
         layout.addView(keyInput)
+        layout.addView(customUrlLabel)
+        layout.addView(customUrlInput)
         layout.addView(tutorialBtn)
         layout.addView(promptLabel)
         layout.addView(promptInput)
@@ -827,8 +838,10 @@ class MainActivity : AppCompatActivity() {
                     .putString("ai_provider", providers[providerSpinner.selectedItemPosition])
                     .putString("ai_model", customModelInput.text.toString().trim().ifBlank { "gemini-3.5-flash-lite" })
                     .putString("ai_key", keyInput.text.toString().trim())
+                    .putString("ai_custom_url", customUrlInput.text.toString().trim())
                     .putString("ai_prompt", promptInput.text.toString().trim())
                     .apply()
+                AiClient.customEndpointUrl = customUrlInput.text.toString().trim()
                 Toast.makeText(this, "Настройки ИИ сохранены!", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Отмена", null)
@@ -1020,4 +1033,312 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Понятно", null)
             .show()
     }
+
+    private val REQ_IMPORT_CHAR = 7001
+    private val REQ_EXPORT_CHAR = 7002
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data?.data == null) return
+        val uri = data.data!!
+        when (requestCode) {
+            REQ_IMPORT_CHAR -> {
+                val (ok, msg) = CharacterManager.importFromUri(this, uri)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                if (ok && FloatingVerityService.isRunning) {
+                    sendBroadcast(Intent(FloatingVerityService.ACTION_THEME_CHANGED).setPackage(packageName))
+                    startService(Intent(this, FloatingVerityService::class.java))
+                }
+            }
+            REQ_EXPORT_CHAR -> {
+                val (_, msg) = CharacterManager.exportToUri(this, uri)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun copyText(label: String, text: String) {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(this, "Скопировано: $label", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openVoiceSettingsDialog() {
+        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val scroll = ScrollView(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 28, 48, 12)
+        }
+
+        val engines = listOf("Встроенный TTS (Android)", "Fish Audio (свой голос)")
+        val engineSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, engines)
+            setSelection(if (prefs.getString("voice_engine", "tts") == "fish") 1 else 0)
+        }
+
+        val fishModelLabel = TextView(this).apply { text = "Модель Fish Audio:"; textSize = 13f; setPadding(0, 18, 0, 0) }
+        val fishModelSpinner = Spinner(this)
+        val fishModels = FishAudioClient.PRESET_MODELS + listOf("Своя модель...")
+        val fishModelInput = EditText(this).apply {
+            hint = "s1 / speech-1.6 / speech-1.5"
+            setText(prefs.getString("fish_model", "s1"))
+        }
+        fishModelSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, fishModels)
+        val curM = fishModelInput.text.toString().trim()
+        val mIdx = fishModels.indexOf(curM)
+        fishModelSpinner.setSelection(if (mIdx >= 0) mIdx else fishModels.size - 1)
+        fishModelSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                val sel = fishModels[pos]
+                if (sel != "Своя модель...") fishModelInput.setText(sel)
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        val fishKeyLabel = TextView(this).apply { text = "API-ключ Fish Audio:"; textSize = 13f; setPadding(0, 16, 0, 0) }
+        val fishKeyInput = EditText(this).apply {
+            hint = "Вставь ключ с fish.audio"
+            setText(prefs.getString("fish_api_key", ""))
+        }
+
+        val fishVoiceLabel = TextView(this).apply { text = "Код голоса (reference_id):"; textSize = 13f; setPadding(0, 16, 0, 0) }
+        val fishVoiceInput = EditText(this).apply {
+            hint = "Например: 7f92f8afb8ec43bf81429cc1c9199cb1"
+            setText(prefs.getString("fish_voice_id", ""))
+        }
+
+        val note = TextView(this).apply {
+            text = "Если у активного персонажа в chr.json указан свой fish_audio (ключ и код голоса), он автоматически подставится. При сбое сети сработает обычный TTS."
+            textSize = 12f
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(0, 14, 0, 0)
+        }
+
+        layout.addView(TextView(this).apply { text = "Движок озвучки:"; textSize = 13f })
+        layout.addView(engineSpinner)
+        layout.addView(fishModelLabel)
+        layout.addView(fishModelSpinner)
+        layout.addView(fishModelInput)
+        layout.addView(fishKeyLabel)
+        layout.addView(fishKeyInput)
+        layout.addView(fishVoiceLabel)
+        layout.addView(fishVoiceInput)
+        layout.addView(note)
+        scroll.addView(layout)
+
+        AlertDialog.Builder(this)
+            .setTitle("Озвучка и Fish Audio")
+            .setView(scroll)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val engine = if (engineSpinner.selectedItemPosition == 1) "fish" else "tts"
+                prefs.edit()
+                    .putString("voice_engine", engine)
+                    .putString("fish_model", fishModelInput.text.toString().trim().ifBlank { "s1" })
+                    .putString("fish_api_key", fishKeyInput.text.toString().trim())
+                    .putString("fish_voice_id", fishVoiceInput.text.toString().trim())
+                    .apply()
+                Toast.makeText(this, if (engine == "fish") "Fish Audio включён!" else "Встроенный TTS включён!", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun openCharactersDialog() {
+        val d = resources.displayMetrics.density
+        val active = CharacterManager.getActiveCharacter(this)
+        val savedList = CharacterManager.listCharacters(this)
+
+        val scroll = ScrollView(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(42, 24, 42, 16)
+        }
+
+        layout.addView(TextView(this).apply {
+            text = "Активный персонаж: " + (active?.name ?: "Верити (стандартный)")
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, (10 * d).toInt())
+        })
+
+        fun addBtn(label: String, bgHex: String = "#1E293B", onClick: () -> Unit) {
+            layout.addView(Button(this).apply {
+                text = label
+                textSize = 13f
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = roundRect(bgHex, 12f)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = (8 * d).toInt()
+                }
+                setOnClickListener { onClick() }
+            })
+        }
+
+        addBtn("📥 Импортировать персонажа (.zip или .json)", "#0F766E") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/json", "application/octet-stream"))
+            }
+            startActivityForResult(intent, REQ_IMPORT_CHAR)
+        }
+
+        addBtn("📤 Экспортировать текущего / шаблон (.zip)", "#1D4ED8") {
+            val fileName = ((active?.name ?: "verity_character").replace(Regex("[^a-zA-Z0-9а-яА-Я_-]"), "_")) + ".zip"
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_TITLE, fileName)
+            }
+            startActivityForResult(intent, REQ_EXPORT_CHAR)
+        }
+
+        addBtn("🤖 Промпт для ИИ: ZIP + PNG-спрайты + пример", "#334155") {
+            openCharacterPromptDialog(
+                title = "Промпт: ZIP-персонаж (sprite/ + chr.json)",
+                template = CharacterManager.ZIP_PROMPT_TEMPLATE,
+                example = CharacterManager.ZIP_PROMPT_EXAMPLE
+            )
+        }
+
+        addBtn("🧩 Промпт для ИИ: Клеточки в одном JSON + пример", "#334155") {
+            openCharacterPromptDialog(
+                title = "Промпт: Спрайты из клеточек (один JSON)",
+                template = CharacterManager.PIXEL_JSON_PROMPT_TEMPLATE,
+                example = CharacterManager.PIXEL_JSON_PROMPT_EXAMPLE
+            )
+        }
+
+        if (active != null) {
+            addBtn("↩️ Вернуть стандартного Верити", "#475569") {
+                CharacterManager.setActiveCharacterId(this, "")
+                if (FloatingVerityService.isRunning) {
+                    sendBroadcast(Intent(FloatingVerityService.ACTION_THEME_CHANGED).setPackage(packageName))
+                    startService(Intent(this, FloatingVerityService::class.java))
+                }
+                Toast.makeText(this, "Возвращён стандартный Верити", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        if (savedList.isNotEmpty()) {
+            layout.addView(TextView(this).apply {
+                text = "Импортированные персонажи:"
+                textSize = 13f
+                setPadding(0, (8 * d).toInt(), 0, (4 * d).toInt())
+            })
+            for ((cid, cname) in savedList) {
+                val mark = if (active?.id == cid) "✓ " else ""
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = (6 * d).toInt()
+                    }
+                }
+                val selectBtn = Button(this).apply {
+                    text = mark + cname
+                    textSize = 12.5f
+                    isAllCaps = false
+                    setTextColor(Color.WHITE)
+                    background = roundRect(if (active?.id == cid) "#0284C7" else "#1E293B", 10f)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        CharacterManager.setActiveCharacterId(this@MainActivity, cid)
+                        if (FloatingVerityService.isRunning) {
+                            sendBroadcast(Intent(FloatingVerityService.ACTION_THEME_CHANGED).setPackage(packageName))
+                            startService(Intent(this@MainActivity, FloatingVerityService::class.java))
+                        }
+                        Toast.makeText(this@MainActivity, "Выбран: $cname", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                val delBtn = Button(this).apply {
+                    text = "🗑"
+                    textSize = 13f
+                    setTextColor(Color.WHITE)
+                    background = roundRect("#7F1D1D", 10f)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        leftMargin = (6 * d).toInt()
+                    }
+                    setOnClickListener {
+                        CharacterManager.deleteCharacter(this@MainActivity, cid)
+                        if (FloatingVerityService.isRunning) {
+                            sendBroadcast(Intent(FloatingVerityService.ACTION_THEME_CHANGED).setPackage(packageName))
+                            startService(Intent(this@MainActivity, FloatingVerityService::class.java))
+                        }
+                        Toast.makeText(this@MainActivity, "Удалён: $cname", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                row.addView(selectBtn)
+                row.addView(delBtn)
+                layout.addView(row)
+            }
+        }
+
+        scroll.addView(layout)
+        AlertDialog.Builder(this)
+            .setTitle("Свои персонажи")
+            .setView(scroll)
+            .setPositiveButton("Закрыть", null)
+            .show()
+    }
+
+    private fun openCharacterPromptDialog(title: String, template: String, example: String) {
+        val scroll = ScrollView(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 20, 40, 12)
+        }
+        layout.addView(TextView(this).apply {
+            text = CharacterManager.PROMPT_ADVICE
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#B45309"))
+            setPadding(0, 0, 0, 14)
+        })
+        layout.addView(TextView(this).apply {
+            text = "Шаблон промпта (замени строки в скобках):"
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        layout.addView(TextView(this).apply {
+            text = template
+            textSize = 11.5f
+            setTextIsSelectable(true)
+            setPadding(0, 8, 0, 10)
+        })
+        layout.addView(Button(this).apply {
+            text = "📋 Копировать шаблон промпта"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = roundRect("#0F766E", 10f)
+            setOnClickListener { copyText("Шаблон промпта", template) }
+        })
+        layout.addView(TextView(this).apply {
+            text = "
+Пример заполненного промпта:"
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        layout.addView(TextView(this).apply {
+            text = example
+            textSize = 11.5f
+            setTextIsSelectable(true)
+            setPadding(0, 8, 0, 10)
+        })
+        layout.addView(Button(this).apply {
+            text = "📋 Копировать пример"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = roundRect("#1D4ED8", 10f)
+            setOnClickListener { copyText("Пример промпта", example) }
+        })
+        scroll.addView(layout)
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(scroll)
+            .setPositiveButton("Закрыть", null)
+            .show()
+    }
+
 }
