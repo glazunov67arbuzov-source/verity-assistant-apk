@@ -7,7 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object FishAudioClient {
-    val PRESET_MODELS = listOf("s1", "speech-1.6", "speech-1.5")
+    val PRESET_MODELS = listOf("s3-pro-free", "s1", "speech-1.6", "speech-1.5")
 
     fun synthesizeToFile(
         context: Context,
@@ -20,7 +20,7 @@ object FishAudioClient {
         val cleanText = text.trim()
         if (cleanKey.isBlank() || cleanText.isBlank()) return null
 
-        val useModel = model.trim().ifBlank { "s1" }
+        val useModel = model.trim().ifBlank { "s3-pro-free" }
         val useRef = referenceId.trim()
 
         val conn = try {
