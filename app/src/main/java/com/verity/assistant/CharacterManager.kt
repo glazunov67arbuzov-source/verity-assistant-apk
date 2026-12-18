@@ -27,7 +27,9 @@ data class CustomCharacter(
     val blinkIntervalMs: Long,
     val blinkDurationMs: Long,
     val talkFrameMs: Long,
-    val walkFrameMs: Long
+    val walkFrameMs: Long,
+    val wallBump: Boolean = false,
+    val canWalk: Boolean = false
 ) {
     private val bitmapCache = HashMap<String, Bitmap?>()
 
@@ -206,13 +208,25 @@ object CharacterManager {
                 .ifBlank { json.optString("fish_api_key", "").trim() }
             val fishVoice = fishObj?.optString("voice_id", "")?.trim().orEmpty()
                 .ifBlank { json.optString("fish_voice_id", "").trim() }
-            val fishModel = fishObj?.optString("model", "s1")?.trim().orEmpty()
-                .ifBlank { json.optString("fish_model", "s1").trim().ifBlank { "s1" } }
+            val fishModel = fishObj?.optString("model", "s3-pro-free")?.trim().orEmpty()
+                .ifBlank { json.optString("fish_model", "s3-pro-free").trim().ifBlank { "s3-pro-free" } }
             val timings = json.optJSONObject("timings")
             val blinkInterval = (timings?.optLong("blink_interval_ms", 3200L) ?: 3200L).coerceIn(800L, 15000L)
             val blinkDur = (timings?.optLong("blink_duration_ms", 160L) ?: 160L).coerceIn(60L, 800L)
             val talkMs = (timings?.optLong("talk_frame_ms", 140L) ?: 140L).coerceIn(60L, 600L)
             val walkMs = (timings?.optLong("walk_frame_ms", 200L) ?: 200L).coerceIn(80L, 800L)
+            val behaviors = json.optJSONObject("behaviors")
+            val wallBump = behaviors?.optBoolean("wall_bump", false) ?: json.optBoolean("wall_bump", false)
+            val animsObj = json.optJSONObject("animations")
+            val hasWalkFrames = (animsObj?.optJSONArray("walk_left")?.length() ?: 0) > 0 ||
+                (animsObj?.optJSONArray("walk_right")?.length() ?: 0) > 0 ||
+                !animsObj?.optString("walk_left", "").isNullOrBlank() ||
+                !animsObj?.optString("walk_right", "").isNullOrBlank()
+            val canWalk = when {
+                behaviors != null && behaviors.has("walk") -> behaviors.optBoolean("walk", false)
+                json.has("walk") -> json.optBoolean("walk", false)
+                else -> hasWalkFrames
+            }
             CustomCharacter(
                 id = id,
                 name = name,
@@ -225,7 +239,9 @@ object CharacterManager {
                 blinkIntervalMs = blinkInterval,
                 blinkDurationMs = blinkDur,
                 talkFrameMs = talkMs,
-                walkFrameMs = walkMs
+                walkFrameMs = walkMs,
+                wallBump = wallBump,
+                canWalk = canWalk
             )
         } catch (_: Exception) {
             null
@@ -353,7 +369,7 @@ object CharacterManager {
                         put("fish_audio", JSONObject().apply {
                             put("api_key", "")
                             put("voice_id", "")
-                            put("model", "s1")
+                            put("model", "s3-pro-free")
                         })
                     }
                     zos.putNextEntry(ZipEntry("chr.json"))
@@ -386,7 +402,11 @@ object CharacterManager {
 1. Используй ТОЛЬКО те анимации и эмоции, которые я укажу ниже.
 2. Если я НЕ попросил моргание (blink), ходьбу (walk_left/walk_right) или другую анимацию — НЕ добавляй это поле в JSON вообще.
 3. Моргание ("blink") работает ТОЛЬКО когда персонаж просто стоит ("idle"): idle -> blink -> idle -> ...
-4. Поле "fish_audio" добавляй только если я укажу данные ниже (можно оставить пустые строки, если не нужно).
+4. Поле "fish_audio" добавляй только если я укажу данные ниже (модель по умолчанию: "s3-pro-free").
+5. Поведение "behaviors": {"wall_bump": true/false, "walk": true/false}.
+   - "wall_bump": true ТОЛЬКО если я явно попросил, чтобы персонаж отскакивал от краёв экрана! Иначе ставь false.
+   - "walk": true ТОЛЬКО если я попросил, чтобы персонаж сам ходил по экрану (постоит → пойдёт → остановится → снова походит) со сменой спрайтов walk_left/walk_right!
+6. Поле "name" — настоящее имя персонажа (например "Юки"): приложение назовёт его именно так вместо "Верити".
 
 Схема ключей (добавляй ТОЛЬКО нужные):
 {
@@ -403,6 +423,10 @@ object CharacterManager {
     "angry": ["сердитый.png"],
     "cool": ["крутой.png"]
   },
+  "behaviors": {
+    "wall_bump": false,
+    "walk": false
+  },
   "timings": {
     "blink_interval_ms": 3200,
     "blink_duration_ms": 160,
@@ -412,7 +436,7 @@ object CharacterManager {
   "fish_audio": {
     "api_key": "",
     "voice_id": "",
-    "model": "s1"
+    "model": "s3-pro-free"
   }
 }
 
@@ -425,7 +449,9 @@ object CharacterManager {
 - Говорит: [voice.png]
 - Ходьба (левая нога): [left_step.png]
 - Ходьба (правая нога): [rights_step.png]
-- Fish Audio (необязательно): voice_id=[КОД_ГОЛОСА], model=[s1]
+- Отскакивать от краёв экрана (wall_bump): [да/нет — если не нужно, пиши нет]
+- Самостоятельно ходить по экрану (walk): [да/нет]
+- Fish Audio (необязательно): voice_id=[КОД_ГОЛОСА], model=[s3-pro-free]
 """.trimIndent()
 
     val ZIP_PROMPT_EXAMPLE = """
@@ -434,7 +460,7 @@ object CharacterManager {
 Сгенерируй ТОЛЬКО чистый валидный JSON для файла `chr.json` в ZIP рядом с папкой `sprite/`.
 Добавляй ТОЛЬКО те анимации, которые я указал ниже (лишнего не придумывай).
 
-Имя: Неко-бот
+Имя: Юки
 Характер: Весёлый и немного дерзкий кибер-кот, отвечает кратко.
 Анимации:
 - Просто стоит: my.png
@@ -442,7 +468,9 @@ object CharacterManager {
 - Говорит: voice.png
 - Ходьба (левая нога): left_step.png
 - Ходьба (правая нога): rights_step.png
-- Fish Audio: voice_id=7f92f8afb8ec43bf81429cc1c9199cb1, model=s1
+- Самостоятельно ходить по экрану (walk): да
+- Отскакивать от краёв экрана (wall_bump): нет
+- Fish Audio: voice_id=7f92f8afb8ec43bf81429cc1c9199cb1, model=s3-pro-free
 """.trimIndent()
 
     val PIXEL_JSON_PROMPT_TEMPLATE = """
@@ -456,6 +484,7 @@ object CharacterManager {
 2. Добавляй в "animations" и "pixel_sprites" ТОЛЬКО те анимации, которые я укажу ниже!
 3. Если я НЕ попросил моргание, ходьбу или эмоции — НЕ добавляй их вообще!
 4. Моргание ("blink") срабатывает ТОЛЬКО когда персонаж просто стоит ("idle").
+5. Поведение "behaviors": {"wall_bump": true/false, "walk": true/false} — добавляй отскок от стен (wall_bump) и авто-ходьбу по экрану (walk) ТОЛЬКО если я явно попросил!
 
 Формат JSON:
 {
@@ -465,6 +494,10 @@ object CharacterManager {
     "idle": ["idle_1"],
     "blink": ["idle_blink"],
     "talk": ["talk_1"]
+  },
+  "behaviors": {
+    "wall_bump": false,
+    "walk": false
   },
   "pixel_sprites": {
     "idle_1": {
@@ -476,7 +509,7 @@ object CharacterManager {
   "fish_audio": {
     "api_key": "",
     "voice_id": "",
-    "model": "s1"
+    "model": "s3-pro-free"
   }
 }
 
