@@ -220,8 +220,10 @@ object CharacterManager {
             val animsObj = json.optJSONObject("animations")
             val hasWalkFrames = (animsObj?.optJSONArray("walk_left")?.length() ?: 0) > 0 ||
                 (animsObj?.optJSONArray("walk_right")?.length() ?: 0) > 0 ||
+                (animsObj?.optJSONArray("walk")?.length() ?: 0) > 0 ||
                 !animsObj?.optString("walk_left", "").isNullOrBlank() ||
-                !animsObj?.optString("walk_right", "").isNullOrBlank()
+                !animsObj?.optString("walk_right", "").isNullOrBlank() ||
+                !animsObj?.optString("walk", "").isNullOrBlank()
             val canWalk = when {
                 behaviors != null && behaviors.has("walk") -> behaviors.optBoolean("walk", false)
                 json.has("walk") -> json.optBoolean("walk", false)
