@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -349,8 +350,18 @@ class FloatingVerityService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLogger.install(this)
         isRunning = true
-        startForegroundNotification()
+        try {
+            startForegroundNotification()
+        } catch (e: Throwable) {
+            CrashLogger.record(this, "startForegroundNotification", e)
+            isRunning = false
+            Toast.makeText(this, "Ошибка запуска сервиса: ${e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            stopSelf()
+            return
+        }
+
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
@@ -359,12 +370,8 @@ class FloatingVerityService : Service() {
         notifReadEnabled = prefs.getBoolean("notif_read_enabled", true)
         wallBumpEnabled = prefs.getBoolean("wall_bump_enabled", true)
         AiClient.customEndpointUrl = prefs.getString("ai_custom_url", "") ?: ""
-        if (::mascotView.isInitialized && !isTalking && !isWalking) {
-            applyIdleSprite()
-            startIdleBlinkLoopIfNeeded()
-        }
         val sizeDp = prefs.getInt("mascot_size_dp", 68)
-        val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
+        val sizePx = (sizeDp * resources.displayMetrics.density).toInt().coerceAtLeast(48)
 
         mascotParams = WindowManager.LayoutParams(
             sizePx,
@@ -381,26 +388,47 @@ class FloatingVerityService : Service() {
         mascotView = ImageView(this).apply {
             setOnTouchListener { _, event -> handleTouch(event) }
         }
-        applyIdleSprite()
-
-        windowManager.addView(mascotView, mascotParams)
-
-        val filter = IntentFilter().apply {
-            addAction(VerityNotificationListener.ACTION_INCOMING_MSG)
-            addAction(ACTION_CHESS_EVENT)
-            addAction(ACTION_THEME_CHANGED)
-            addAction(ACTION_RETURN_FROM_CHAT)
+        try {
+            applyIdleSprite()
+        } catch (e: Throwable) {
+            CrashLogger.record(this, "applyIdleSprite", e)
+            mascotView.setImageResource(R.drawable.verity_mascot)
         }
-        ContextCompat.registerReceiver(
-            this,
-            notifReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
 
-        initTts()
+        try {
+            windowManager.addView(mascotView, mascotParams)
+        } catch (e: Throwable) {
+            CrashLogger.record(this, "windowManager.addView", e)
+            isRunning = false
+            Toast.makeText(this, "Не удалось показать Верити поверх окон: ${e.javaClass.simpleName}. Проверь разрешение «Поверх других окон»!", Toast.LENGTH_LONG).show()
+            stopSelf()
+            return
+        }
+
+        try {
+            val filter = IntentFilter().apply {
+                addAction(VerityNotificationListener.ACTION_INCOMING_MSG)
+                addAction(ACTION_CHESS_EVENT)
+                addAction(ACTION_THEME_CHANGED)
+                addAction(ACTION_RETURN_FROM_CHAT)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                notifReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (e: Throwable) {
+            CrashLogger.record(this, "registerReceiver", e)
+        }
+
+        try { initTts() } catch (e: Throwable) { CrashLogger.record(this, "initTts", e) }
         if (autoTalkEnabled) {
-            speak("Привет! Я Верити 4.5 — стекло, напоминания, до 20 шагов и шахматы!", 3800L)
+            try {
+                speak("Привет! Я Верити 4.6 — стекло, напоминания, свой голос и персонажи!", 3800L)
+            } catch (e: Throwable) {
+                CrashLogger.record(this, "initialSpeak", e)
+            }
         }
         handler.postDelayed(idleTalkRunnable, 35000L)
         handler.postDelayed(screenReactionRunnable, 40000L)
@@ -408,7 +436,7 @@ class FloatingVerityService : Service() {
         handler.postDelayed(reminderTickerRunnable, 3000L)
         handler.postDelayed(pinnedVisibilityRunnable, 1200L)
         handler.postDelayed(remoteSyncRunnable, 2000L)
-        startIdleBlinkLoopIfNeeded()
+        try { startIdleBlinkLoopIfNeeded() } catch (_: Throwable) {}
         VerityWidgetHelper.updateAllWidgets(this)
     }
 
@@ -1798,12 +1826,16 @@ class FloatingVerityService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("Верити Ассистент v2.4 активен")
+            .setContentTitle("Верити Ассистент v4.6 активен")
             .setContentText("Нажмите на смайлик или кнопку «Спросить»")
             .setSmallIcon(R.drawable.verity_mascot)
             .addAction(0, "🎙️ Спросить", voicePending)
             .build()
-        startForeground(1, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1, notification)
+        }
     }
 
     private fun stopChatDialogue() {
