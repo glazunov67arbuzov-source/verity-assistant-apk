@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.*
 import android.speech.RecognitionListener
@@ -26,6 +27,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -79,6 +81,14 @@ class FloatingVerityService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var talkAnimRunnable: Runnable? = null
+    private var blinkAnimRunnable: Runnable? = null
+    private var walkAnimRunnable: Runnable? = null
+    private var isWalking = false
+    private var isTalking = false
+    private var fishPlayer: MediaPlayer? = null
+    private val fishAudioQueue = ArrayDeque<String>()
+    @Volatile private var isFishPlaying = false
+    @Volatile private var isFishFetching = false
     private var physicsRunnable: Runnable? = null
     private var moveAnimRunnable: Runnable? = null
     private var autoScrollRunnable: Runnable? = null
@@ -147,7 +157,7 @@ class FloatingVerityService : Service() {
             if (action == ACTION_THEME_CHANGED) {
                 val mood = MoodManager.getMood(this@FloatingVerityService)
                 if (::mascotView.isInitialized) {
-                    mascotView.setImageResource(MoodManager.getIdleDrawable(mood))
+                    applyIdleSprite(mood)
                 }
                 if (menuView != null) {
                     closeMenu()
@@ -285,7 +295,7 @@ class FloatingVerityService : Service() {
                                     if (msgMood.isNotBlank()) {
                                         MoodManager.setMood(this@FloatingVerityService, msgMood)
                                         if (::mascotView.isInitialized && !isTtsSpeaking) {
-                                            mascotView.setImageResource(MoodManager.getIdleDrawable(MoodManager.getMood(this@FloatingVerityService)))
+                                            applyIdleSprite()
                                         }
                                     }
                                     speak(msgText, interrupt = false)
@@ -348,6 +358,11 @@ class FloatingVerityService : Service() {
         screenReactEnabled = prefs.getBoolean("screen_react_enabled", true)
         notifReadEnabled = prefs.getBoolean("notif_read_enabled", true)
         wallBumpEnabled = prefs.getBoolean("wall_bump_enabled", true)
+        AiClient.customEndpointUrl = prefs.getString("ai_custom_url", "") ?: ""
+        if (::mascotView.isInitialized && !isTalking && !isWalking) {
+            applyIdleSprite()
+            startIdleBlinkLoopIfNeeded()
+        }
         val sizeDp = prefs.getInt("mascot_size_dp", 68)
         val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
 
@@ -364,9 +379,9 @@ class FloatingVerityService : Service() {
         }
 
         mascotView = ImageView(this).apply {
-            setImageResource(MoodManager.getIdleDrawable(MoodManager.getMood(this@FloatingVerityService)))
             setOnTouchListener { _, event -> handleTouch(event) }
         }
+        applyIdleSprite()
 
         windowManager.addView(mascotView, mascotParams)
 
@@ -393,6 +408,7 @@ class FloatingVerityService : Service() {
         handler.postDelayed(reminderTickerRunnable, 3000L)
         handler.postDelayed(pinnedVisibilityRunnable, 1200L)
         handler.postDelayed(remoteSyncRunnable, 2000L)
+        startIdleBlinkLoopIfNeeded()
         VerityWidgetHelper.updateAllWidgets(this)
     }
 
@@ -622,7 +638,10 @@ class FloatingVerityService : Service() {
     private fun initTts() {
         try {
             tts?.stop()
-            tts?.shutdown()
+            try { fishPlayer?.stop() } catch (_: Exception) {}
+        try { fishPlayer?.release() } catch (_: Exception) {}
+        fishPlayer = null
+        tts?.shutdown()
         } catch (_: Exception) {}
         ttsReady = false
         isTtsSpeaking = false
@@ -646,7 +665,7 @@ class FloatingVerityService : Service() {
                             isTtsSpeaking = false
                             handler.post {
                                 if (::mascotView.isInitialized && talkAnimRunnable == null) {
-                                    mascotView.setImageResource(MoodManager.getIdleDrawable(MoodManager.getMood(this@FloatingVerityService)))
+                                    applyIdleSprite()
                                 }
                             }
                         }
@@ -743,6 +762,158 @@ class FloatingVerityService : Service() {
         )
     }
 
+    private fun applyIdleSprite(moodOverride: String? = null) {
+        if (!::mascotView.isInitialized) return
+        val mood = moodOverride ?: MoodManager.getMood(this)
+        val ch = CharacterManager.getActiveCharacter(this)
+        if (ch != null) {
+            val frame = ch.getAnimFrames(mood).firstOrNull()
+                ?: ch.getAnimFrames("idle").firstOrNull()
+            val bmp = frame?.let { ch.getBitmap(it) }
+            if (bmp != null) {
+                mascotView.setImageBitmap(bmp)
+                return
+            }
+        }
+        applyIdleSprite(mood)
+    }
+
+    private fun startIdleBlinkLoopIfNeeded() {
+        blinkAnimRunnable?.let { handler.removeCallbacks(it) }
+        val ch = CharacterManager.getActiveCharacter(this) ?: return
+        val blinkFrames = ch.getAnimFrames("blink")
+        val idleFrames = ch.getAnimFrames("idle")
+        if (blinkFrames.isEmpty() || idleFrames.isEmpty()) return
+
+        val loop = object : Runnable {
+            override fun run() {
+                if (!isRunning) return
+                val active = CharacterManager.getActiveCharacter(this@FloatingVerityService)
+                if (active == null || !active.hasAnim("blink")) return
+                if (!isTalking && !isWalking && !isTtsSpeaking && !isFishPlaying && menuView == null) {
+                    val blinkBmp = active.getAnimFrames("blink").firstOrNull()?.let { active.getBitmap(it) }
+                    if (blinkBmp != null && ::mascotView.isInitialized) {
+                        mascotView.setImageBitmap(blinkBmp)
+                        handler.postDelayed({
+                            if (!isTalking && !isWalking) applyIdleSprite()
+                        }, active.blinkDurationMs)
+                    }
+                }
+                handler.postDelayed(this, active.blinkIntervalMs)
+            }
+        }
+        blinkAnimRunnable = loop
+        handler.postDelayed(loop, ch.blinkIntervalMs)
+    }
+
+    private fun resolveFishConfig(): Triple<String, String, String>? {
+        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        val ch = CharacterManager.getActiveCharacter(this)
+        val useFish = prefs.getString("voice_engine", "tts") == "fish" ||
+            (ch != null && ch.fishApiKey.isNotBlank() && ch.fishVoiceId.isNotBlank())
+        if (!useFish) return null
+        val key = ch?.fishApiKey?.takeIf { it.isNotBlank() } ?: prefs.getString("fish_api_key", "")?.trim().orEmpty()
+        val voiceId = ch?.fishVoiceId?.takeIf { it.isNotBlank() } ?: prefs.getString("fish_voice_id", "")?.trim().orEmpty()
+        val model = ch?.fishModel?.takeIf { it.isNotBlank() } ?: prefs.getString("fish_model", "s1")?.trim().orEmpty().ifBlank { "s1" }
+        if (key.isBlank()) return null
+        return Triple(key, model, voiceId)
+    }
+
+    private fun enqueueFishAudio(cleanText: String, interrupt: Boolean) {
+        if (interrupt) {
+            fishAudioQueue.clear()
+            try { fishPlayer?.stop() } catch (_: Exception) {}
+            try { fishPlayer?.release() } catch (_: Exception) {}
+            fishPlayer = null
+            isFishPlaying = false
+            isTtsSpeaking = false
+        }
+        fishAudioQueue.addLast(cleanText)
+        drainFishAudioQueue()
+    }
+
+    private fun drainFishAudioQueue() {
+        if (isFishPlaying || isFishFetching || fishAudioQueue.isEmpty()) return
+        val cfg = resolveFishConfig() ?: run {
+            while (fishAudioQueue.isNotEmpty()) {
+                enqueueFallbackAndroidTts(fishAudioQueue.removeFirst(), false)
+            }
+            return
+        }
+        val nextText = fishAudioQueue.removeFirst()
+        isFishFetching = true
+        isTtsSpeaking = true
+        thread {
+            val mp3File = FishAudioClient.synthesizeToFile(this, cfg.first, cfg.second, cfg.third, nextText)
+            handler.post {
+                isFishFetching = false
+                if (mp3File == null || !isRunning) {
+                    mp3File?.delete()
+                    enqueueFallbackAndroidTts(nextText, false)
+                    drainFishAudioQueue()
+                    return@post
+                }
+                playFishMp3(mp3File)
+            }
+        }
+    }
+
+    private fun playFishMp3(file: File) {
+        try {
+            fishPlayer?.release()
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(file.absolutePath)
+                setOnCompletionListener { mp ->
+                    isFishPlaying = false
+                    isTtsSpeaking = false
+                    try { mp.release() } catch (_: Exception) {}
+                    if (fishPlayer === mp) fishPlayer = null
+                    file.delete()
+                    if (talkAnimRunnable == null) applyIdleSprite()
+                    drainFishAudioQueue()
+                }
+                setOnErrorListener { mp, _, _ ->
+                    isFishPlaying = false
+                    isTtsSpeaking = false
+                    try { mp.release() } catch (_: Exception) {}
+                    if (fishPlayer === mp) fishPlayer = null
+                    file.delete()
+                    drainFishAudioQueue()
+                    true
+                }
+                prepare()
+                start()
+            }
+            fishPlayer = player
+            isFishPlaying = true
+            isTtsSpeaking = true
+        } catch (_: Exception) {
+            isFishPlaying = false
+            isTtsSpeaking = false
+            file.delete()
+            drainFishAudioQueue()
+        }
+    }
+
+    private fun enqueueFallbackAndroidTts(clean: String, interrupt: Boolean) {
+        val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
+        if (!ttsReady || tts == null) {
+            if (interrupt) pendingTtsQueue.clear()
+            pendingTtsQueue.addLast(clean)
+        } else {
+            tts?.setPitch(prefs.getFloat("tts_pitch", 1.1f))
+            tts?.setSpeechRate(prefs.getFloat("tts_rate", 1.05f))
+            val mode = if (interrupt) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            enqueueTtsChunks(clean, mode)
+        }
+    }
+
     private fun speak(text: String, durationMs: Long = -1L, interrupt: Boolean = false) {
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         val clean = text.replace(Regex("""[^\p{L}\p{N}\p{P}\p{Z}]"""), "").trim()
@@ -752,16 +923,10 @@ class FloatingVerityService : Service() {
         startTalkingAnimation(text)
         showSpeechBubble(text, actualMs)
         if (prefs.getBoolean("tts_enabled", true) && clean.isNotBlank()) {
-            if (!ttsReady || tts == null) {
-                if (interrupt) pendingTtsQueue.clear()
-                pendingTtsQueue.addLast(clean)
+            if (resolveFishConfig() != null) {
+                enqueueFishAudio(clean, interrupt)
             } else {
-                val pitch = prefs.getFloat("tts_pitch", 1.1f)
-                val rate = prefs.getFloat("tts_rate", 1.05f)
-                tts?.setPitch(pitch)
-                tts?.setSpeechRate(rate)
-                val mode = if (interrupt) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                enqueueTtsChunks(clean, mode)
+                enqueueFallbackAndroidTts(clean, interrupt)
             }
         }
     }
@@ -769,23 +934,43 @@ class FloatingVerityService : Service() {
     private fun startTalkingAnimation(text: String) {
         talkAnimRunnable?.let { handler.removeCallbacks(it) }
         val words = text.trim().split(Regex("""\s+""")).size.coerceAtLeast(1)
-        val totalToggles = (words * 4).coerceIn(6, 36)
+        val totalToggles = (words * 4).coerceIn(6, 48)
         var step = 0
+        isTalking = true
 
         val mood = MoodManager.getMood(this)
+        val ch = CharacterManager.getActiveCharacter(this)
         val idleRes = MoodManager.getIdleDrawable(mood)
         val talkRes = MoodManager.getTalkDrawable(mood)
+        val frameDelay = ch?.talkFrameMs ?: 130L
+
         val runnable = object : Runnable {
             override fun run() {
                 if (step >= totalToggles) {
-                    mascotView.setImageResource(MoodManager.getIdleDrawable(MoodManager.getMood(this@FloatingVerityService)))
+                    isTalking = false
                     talkAnimRunnable = null
+                    applyIdleSprite()
                     return
                 }
-                val isOpen = step % 2 == 0
-                mascotView.setImageResource(if (isOpen) talkRes else idleRes)
+                if (ch != null) {
+                    val talkFrames = ch.getAnimFrames("talk")
+                    val idleFrames = ch.getAnimFrames(mood).ifEmpty { ch.getAnimFrames("idle") }
+                    val useName = if (step % 2 == 0 && talkFrames.isNotEmpty()) {
+                        talkFrames[(step / 2) % talkFrames.size]
+                    } else {
+                        idleFrames.firstOrNull()
+                    }
+                    val bmp = useName?.let { ch.getBitmap(it) }
+                    if (bmp != null && ::mascotView.isInitialized) {
+                        mascotView.setImageBitmap(bmp)
+                    } else if (::mascotView.isInitialized) {
+                        mascotView.setImageResource(if (step % 2 == 0) talkRes else idleRes)
+                    }
+                } else if (::mascotView.isInitialized) {
+                    mascotView.setImageResource(if (step % 2 == 0) talkRes else idleRes)
+                }
                 step++
-                handler.postDelayed(this, 130L)
+                handler.postDelayed(this, frameDelay)
             }
         }
         talkAnimRunnable = runnable
@@ -798,12 +983,17 @@ class FloatingVerityService : Service() {
         val curTheme = MoodManager.getThemeColor(this)
         val bg = if (isReminderAlarmActive) {
             GradientDrawable().apply {
-                setColor(Color.parseColor("#EA7F1D1D"))
+                setColor(Color.parseColor("#F07F1D1D"))
                 cornerRadius = 22f * d
                 setStroke((1.5f * d).toInt().coerceAtLeast(2), Color.WHITE)
             }
         } else {
-            MoodManager.makeGlassCard(curTheme, d, 22f)
+            val strokeCol = Color.parseColor(MoodManager.getColorHex(curTheme))
+            GradientDrawable().apply {
+                setColor(Color.parseColor("#E80B101D"))
+                cornerRadius = 22f * d
+                setStroke((1.3f * d).toInt().coerceAtLeast(2), Color.argb(140, Color.red(strokeCol), Color.green(strokeCol), Color.blue(strokeCol)))
+            }
         }
         val bubble = TextView(this).apply {
             this.text = text
@@ -826,7 +1016,7 @@ class FloatingVerityService : Service() {
             y = (mascotParams.y - 120).coerceAtLeast(36)
         }
         bubbleView = bubble
-        windowManager.addView(bubble, params)
+        try { windowManager.addView(bubble, params) } catch (_: Exception) { return }
         val hideTask = Runnable { hideSpeechBubble() }
         hideBubbleRunnable = hideTask
         handler.postDelayed(hideTask, durationMs)
@@ -1931,6 +2121,9 @@ class FloatingVerityService : Service() {
         stopMoveAnim()
         stopPhysics()
         tts?.stop()
+        try { fishPlayer?.stop() } catch (_: Exception) {}
+        try { fishPlayer?.release() } catch (_: Exception) {}
+        fishPlayer = null
         tts?.shutdown()
         speechRecognizer?.destroy()
         handler.removeCallbacksAndMessages(null)
