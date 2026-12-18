@@ -431,7 +431,7 @@ class FloatingVerityService : Service() {
         if (autoTalkEnabled) {
             try {
                 val activeName = CharacterManager.getActiveCharacter(this)?.name?.takeIf { it.isNotBlank() }
-                speak(if (activeName != null) "Привет! Я $activeName!" else "Привет! Я Верити 4.7 — стекло, напоминания, свой голос и персонажи!", 3800L)
+                speak(if (activeName != null) "Привет! Я $activeName!" else "Привет! Я Верити 4.7.1 — стекло, напоминания, свой голос и персонажи!", 3800L)
             } catch (e: Throwable) {
                 CrashLogger.record(this, "initialSpeak", e)
             }
@@ -443,7 +443,7 @@ class FloatingVerityService : Service() {
         handler.postDelayed(pinnedVisibilityRunnable, 1200L)
         handler.postDelayed(remoteSyncRunnable, 2000L)
         try { startIdleBlinkLoopIfNeeded() } catch (_: Throwable) {}
-        handler.postDelayed(idleWalkRunnable, 4500L)
+        handler.postDelayed(idleWalkRunnable, 2500L)
         VerityWidgetHelper.updateAllWidgets(this)
     }
 
@@ -547,21 +547,24 @@ class FloatingVerityService : Service() {
                 var nx = mascotParams.x + vx.toInt()
                 var ny = mascotParams.y + vy.toInt()
 
+                val activeCharForWall = CharacterManager.getActiveCharacter(this@FloatingVerityService)
+                val allowWallBump = if (activeCharForWall != null) activeCharForWall.wallBump else wallBumpEnabled
+
                 var hitWallHard = false
                 if (nx < 0) {
                     if (abs(vx) > 9f) hitWallHard = true
                     nx = 0
-                    vx = -vx * 0.6f
+                    vx = if (allowWallBump) -vx * 0.6f else 0f
                 } else if (nx > maxX) {
                     if (abs(vx) > 9f) hitWallHard = true
                     nx = maxX
-                    vx = -vx * 0.6f
+                    vx = if (allowWallBump) -vx * 0.6f else 0f
                 }
 
                 if (ny >= maxY) {
                     ny = maxY
                     if (abs(vy) > 13f) hitWallHard = true
-                    if (abs(vy) > 7f) {
+                    if (allowWallBump && abs(vy) > 7f) {
                         vy = -vy * 0.52f
                     } else {
                         mascotParams.x = nx
@@ -573,11 +576,8 @@ class FloatingVerityService : Service() {
                 } else if (ny < 40) {
                     if (abs(vy) > 9f) hitWallHard = true
                     ny = 40
-                    vy = -vy * 0.5f
+                    vy = if (allowWallBump) -vy * 0.5f else 0f
                 }
-
-                val activeCharForWall = CharacterManager.getActiveCharacter(this@FloatingVerityService)
-                val allowWallBump = if (activeCharForWall != null) activeCharForWall.wallBump else wallBumpEnabled
                 if (hitWallHard && allowWallBump) {
                     val now = System.currentTimeMillis()
                     if (now - lastWallBumpTime > 1800L) {
@@ -828,8 +828,8 @@ class FloatingVerityService : Service() {
             if (!isRunning) return
             val ch = CharacterManager.getActiveCharacter(this@FloatingVerityService)
             if (ch != null && ch.canWalk && !isDragging && !isTalking && !isWalking && menuView == null && physicsRunnable == null) {
-                val leftFrames = ch.getAnimFrames("walk_left")
-                val rightFrames = ch.getAnimFrames("walk_right")
+                val leftFrames = ch.getAnimFrames("walk_left").ifEmpty { ch.getAnimFrames("walk") }
+                val rightFrames = ch.getAnimFrames("walk_right").ifEmpty { ch.getAnimFrames("walk") }
                 if (leftFrames.isNotEmpty() || rightFrames.isNotEmpty()) {
                     val dm = resources.displayMetrics
                     val maxX = (dm.widthPixels - mascotParams.width - 16).coerceAtLeast(24)
@@ -839,7 +839,7 @@ class FloatingVerityService : Service() {
                     }
                 }
             }
-            handler.postDelayed(this, (5000L..9000L).random())
+            handler.postDelayed(this, (3500L..6000L).random())
         }
     }
 
@@ -849,9 +849,9 @@ class FloatingVerityService : Service() {
         val startX = mascotParams.x
         val goingRight = targetX >= startX
         val frames = if (goingRight) {
-            ch.getAnimFrames("walk_right").ifEmpty { ch.getAnimFrames("walk_left") }
+            ch.getAnimFrames("walk_right").ifEmpty { ch.getAnimFrames("walk") }.ifEmpty { ch.getAnimFrames("walk_left") }
         } else {
-            ch.getAnimFrames("walk_left").ifEmpty { ch.getAnimFrames("walk_right") }
+            ch.getAnimFrames("walk_left").ifEmpty { ch.getAnimFrames("walk") }.ifEmpty { ch.getAnimFrames("walk_right") }
         }
         val stepPx = 10
         var frameIdx = 0
