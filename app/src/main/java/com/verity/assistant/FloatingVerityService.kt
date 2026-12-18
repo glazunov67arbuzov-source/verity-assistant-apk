@@ -374,6 +374,7 @@ class FloatingVerityService : Service() {
         notifReadEnabled = prefs.getBoolean("notif_read_enabled", true)
         wallBumpEnabled = prefs.getBoolean("wall_bump_enabled", true)
         AiClient.customEndpointUrl = prefs.getString("ai_custom_url", "") ?: ""
+        AiClient.activeCharacterName = CharacterManager.getActiveCharacter(this)?.name.orEmpty()
         val sizeDp = prefs.getInt("mascot_size_dp", 68)
         val sizePx = (sizeDp * resources.displayMetrics.density).toInt().coerceAtLeast(48)
 
@@ -429,7 +430,8 @@ class FloatingVerityService : Service() {
         try { initTts() } catch (e: Throwable) { CrashLogger.record(this, "initTts", e) }
         if (autoTalkEnabled) {
             try {
-                speak("Привет! Я Верити 4.6.2 — стекло, напоминания, свой голос и персонажи!", 3800L)
+                val activeName = CharacterManager.getActiveCharacter(this)?.name?.takeIf { it.isNotBlank() }
+                speak(if (activeName != null) "Привет! Я $activeName!" else "Привет! Я Верити 4.7 — стекло, напоминания, свой голос и персонажи!", 3800L)
             } catch (e: Throwable) {
                 CrashLogger.record(this, "initialSpeak", e)
             }
@@ -441,6 +443,7 @@ class FloatingVerityService : Service() {
         handler.postDelayed(pinnedVisibilityRunnable, 1200L)
         handler.postDelayed(remoteSyncRunnable, 2000L)
         try { startIdleBlinkLoopIfNeeded() } catch (_: Throwable) {}
+        handler.postDelayed(idleWalkRunnable, 4500L)
         VerityWidgetHelper.updateAllWidgets(this)
     }
 
@@ -573,7 +576,9 @@ class FloatingVerityService : Service() {
                     vy = -vy * 0.5f
                 }
 
-                if (hitWallHard && wallBumpEnabled) {
+                val activeCharForWall = CharacterManager.getActiveCharacter(this@FloatingVerityService)
+                val allowWallBump = if (activeCharForWall != null) activeCharForWall.wallBump else wallBumpEnabled
+                if (hitWallHard && allowWallBump) {
                     val now = System.currentTimeMillis()
                     if (now - lastWallBumpTime > 1800L) {
                         lastWallBumpTime = now
@@ -818,6 +823,75 @@ class FloatingVerityService : Service() {
         mascotView.setImageResource(MoodManager.getIdleDrawable(mood))
     }
 
+    private val idleWalkRunnable = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            val ch = CharacterManager.getActiveCharacter(this@FloatingVerityService)
+            if (ch != null && ch.canWalk && !isDragging && !isTalking && !isWalking && menuView == null && physicsRunnable == null) {
+                val leftFrames = ch.getAnimFrames("walk_left")
+                val rightFrames = ch.getAnimFrames("walk_right")
+                if (leftFrames.isNotEmpty() || rightFrames.isNotEmpty()) {
+                    val dm = resources.displayMetrics
+                    val maxX = (dm.widthPixels - mascotParams.width - 16).coerceAtLeast(24)
+                    val targetX = (24..maxX).random()
+                    if (kotlin.math.abs(targetX - mascotParams.x) > 36) {
+                        startAutonomousWalkTo(targetX, ch)
+                    }
+                }
+            }
+            handler.postDelayed(this, (5000L..9000L).random())
+        }
+    }
+
+    private fun startAutonomousWalkTo(targetX: Int, ch: CustomCharacter) {
+        walkAnimRunnable?.let { handler.removeCallbacks(it) }
+        isWalking = true
+        val startX = mascotParams.x
+        val goingRight = targetX >= startX
+        val frames = if (goingRight) {
+            ch.getAnimFrames("walk_right").ifEmpty { ch.getAnimFrames("walk_left") }
+        } else {
+            ch.getAnimFrames("walk_left").ifEmpty { ch.getAnimFrames("walk_right") }
+        }
+        val stepPx = 10
+        var frameIdx = 0
+        var lastFrameAt = 0L
+
+        val stepper = object : Runnable {
+            override fun run() {
+                if (!isRunning || isDragging || isTalking || menuView != null) {
+                    isWalking = false
+                    walkAnimRunnable = null
+                    applyIdleSprite()
+                    return
+                }
+                val diff = targetX - mascotParams.x
+                if (kotlin.math.abs(diff) <= stepPx) {
+                    mascotParams.x = targetX
+                    try { windowManager.updateViewLayout(mascotView, mascotParams) } catch (_: Exception) {}
+                    isWalking = false
+                    walkAnimRunnable = null
+                    applyIdleSprite()
+                    return
+                }
+                mascotParams.x += if (diff > 0) stepPx else -stepPx
+                try { windowManager.updateViewLayout(mascotView, mascotParams) } catch (_: Exception) {}
+                val now = System.currentTimeMillis()
+                if (frames.isNotEmpty() && now - lastFrameAt >= ch.walkFrameMs) {
+                    lastFrameAt = now
+                    val bmp = ch.getBitmap(frames[frameIdx % frames.size])
+                    if (bmp != null && ::mascotView.isInitialized) {
+                        mascotView.setImageBitmap(bmp)
+                    }
+                    frameIdx++
+                }
+                handler.postDelayed(this, 32L)
+            }
+        }
+        walkAnimRunnable = stepper
+        handler.post(stepper)
+    }
+
     private fun startIdleBlinkLoopIfNeeded() {
         blinkAnimRunnable?.let { handler.removeCallbacks(it) }
         val ch = CharacterManager.getActiveCharacter(this) ?: return
@@ -854,7 +928,7 @@ class FloatingVerityService : Service() {
         if (!useFish) return null
         val key = ch?.fishApiKey?.takeIf { it.isNotBlank() } ?: prefs.getString("fish_api_key", "")?.trim().orEmpty()
         val voiceId = ch?.fishVoiceId?.takeIf { it.isNotBlank() } ?: prefs.getString("fish_voice_id", "")?.trim().orEmpty()
-        val model = ch?.fishModel?.takeIf { it.isNotBlank() } ?: prefs.getString("fish_model", "s1")?.trim().orEmpty().ifBlank { "s1" }
+        val model = ch?.fishModel?.takeIf { it.isNotBlank() } ?: prefs.getString("fish_model", "s3-pro-free")?.trim().orEmpty().ifBlank { "s3-pro-free" }
         if (key.isBlank()) return null
         return Triple(key, model, voiceId)
     }
