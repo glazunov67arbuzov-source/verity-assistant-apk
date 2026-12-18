@@ -92,6 +92,8 @@ object AiClient {
 
     @Volatile
     var customEndpointUrl: String = ""
+    @Volatile
+    var activeCharacterName: String = ""
 
     private const val ACTION_PROTOCOL = """
 Ты — Верити, автономный экранный помощник на Android. Отвечай живо, точно и кратко (1-3 предложения).
@@ -158,7 +160,16 @@ object AiClient {
             return AiResult("Укажите API-ключ ИИ в настройках Верити!", done = true)
         }
 
+        val charName = activeCharacterName.trim()
+        val proto = if (charName.isNotBlank()) {
+            ACTION_PROTOCOL.replace("Ты — Верити,", "Ты — $charName (не называй себя Верити!).")
+        } else {
+            ACTION_PROTOCOL
+        }
         val fullSystem = buildString {
+            if (charName.isNotBlank()) {
+                append("Твоё имя: ").append(charName).append(". Всегда представляйся и отвечай как ").append(charName).append(", НЕ как Верити.\n\n")
+            }
             append(systemPrompt)
             append("\n\nТвоё текущее настроение: ").append(currentMood)
             if (currentMood == MoodManager.MOOD_SAD) {
@@ -172,7 +183,7 @@ object AiClient {
             if (memoryText.isNotBlank()) {
                 append("\n\nПамять о пользователе и его привычках:\n").append(memoryText)
             }
-            append("\n\n").append(ACTION_PROTOCOL)
+            append("\n\n").append(proto)
         }
         val userContent = buildString {
             append("Запрос пользователя: ").append(userPrompt)
