@@ -16,33 +16,82 @@ data class AiResult(
 
 object AiClient {
 
-    val PROVIDERS = listOf("Gemini", "OpenRouter", "Groq", "NVIDIA")
+    val PROVIDERS = listOf(
+        "Gemini",
+        "OpenRouter",
+        "Groq",
+        "OpenAI",
+        "DeepSeek",
+        "Mistral",
+        "xAI (Grok)",
+        "Together",
+        "NVIDIA",
+        "Anthropic (Claude)",
+        "Custom (OpenAI API)"
+    )
 
     val PRESET_MODELS = mapOf(
         "Gemini" to listOf(
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
             "gemini-3.5-flash-lite",
-            "gemini-4-hydrogen",
             "gemini-3.8-flash",
             "gemini-3.6-flash",
+            "gemini-4-hydrogen",
             "gemma-4-31b-it",
-            "gemma-4-26b-a4b-it",
-            "gemini-2.5-flash-lite"
+            "gemma-4-26b-a4b-it"
         ),
         "OpenRouter" to listOf(
+            "google/gemini-2.5-flash",
             "google/gemini-2.0-flash-exp:free",
             "meta-llama/llama-3.3-70b-instruct:free",
+            "deepseek/deepseek-chat-v3-0324:free",
             "qwen/qwen-2.5-vl-72b-instruct:free"
         ),
         "Groq" to listOf(
             "llama-3.3-70b-versatile",
+            "llama-3.1-8b-instant",
             "llama-3.2-11b-vision-preview",
             "mixtral-8x7b-32768"
+        ),
+        "OpenAI" to listOf(
+            "gpt-4.1-mini",
+            "gpt-4.1",
+            "gpt-4o-mini",
+            "gpt-4o"
+        ),
+        "DeepSeek" to listOf(
+            "deepseek-chat",
+            "deepseek-reasoner"
+        ),
+        "Mistral" to listOf(
+            "mistral-small-latest",
+            "mistral-large-latest",
+            "pixtral-12b-2409"
+        ),
+        "xAI (Grok)" to listOf(
+            "grok-3-mini",
+            "grok-2-latest"
+        ),
+        "Together" to listOf(
+            "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+            "Qwen/Qwen2.5-72B-Instruct-Turbo"
         ),
         "NVIDIA" to listOf(
             "meta/llama-3.1-70b-instruct",
             "nvidia/llama-3.1-nemotron-70b-instruct"
+        ),
+        "Anthropic (Claude)" to listOf(
+            "claude-3-5-haiku-latest",
+            "claude-sonnet-4-20250514"
+        ),
+        "Custom (OpenAI API)" to listOf(
+            "gpt-4o-mini"
         )
     )
+
+    @Volatile
+    var customEndpointUrl: String = ""
 
     private const val ACTION_PROTOCOL = """
 Ты — Верити, автономный экранный помощник на Android. Отвечай живо, точно и кратко (1-3 предложения).
@@ -289,6 +338,16 @@ object AiClient {
         }
     }
 
+    private fun isOverloadError(resp: String): Boolean {
+        val low = resp.lowercase()
+        return low.contains("high demand") ||
+            low.contains("overloaded") ||
+            low.contains("unavailable") ||
+            low.contains("resource_exhausted") ||
+            low.contains("rate limit") ||
+            low.contains("try again later")
+    }
+
     private fun dispatchRequest(
         provider: String,
         model: String,
@@ -298,38 +357,83 @@ object AiClient {
         screenshotBase64: String?
     ): String {
         return when (provider) {
-            "OpenRouter" -> callOpenAiCompatible(
-                endpoint = "https://openrouter.ai/api/v1/chat/completions",
-                model = model,
-                apiKey = apiKey,
-                systemPrompt = systemPrompt,
-                userText = userText,
-                screenshotBase64 = screenshotBase64
-            )
-            "Groq" -> callOpenAiCompatible(
-                endpoint = "https://api.groq.com/openai/v1/chat/completions",
-                model = model,
-                apiKey = apiKey,
-                systemPrompt = systemPrompt,
-                userText = userText,
-                screenshotBase64 = screenshotBase64
-            )
-            "NVIDIA" -> callOpenAiCompatible(
-                endpoint = "https://integrate.api.nvidia.com/v1/chat/completions",
-                model = model,
-                apiKey = apiKey,
-                systemPrompt = systemPrompt,
-                userText = userText,
-                screenshotBase64 = screenshotBase64
-            )
-            else -> callGemini(
-                model = model,
-                apiKey = apiKey,
-                systemPrompt = systemPrompt,
-                userText = userText,
-                screenshotBase64 = screenshotBase64
+            "OpenRouter" -> callOpenAiCompatible("https://openrouter.ai/api/v1/chat/completions", model, apiKey, systemPrompt, userText, screenshotBase64)
+            "Groq" -> callOpenAiCompatible("https://api.groq.com/openai/v1/chat/completions", model, apiKey, systemPrompt, userText, screenshotBase64)
+            "OpenAI" -> callOpenAiCompatible("https://api.openai.com/v1/chat/completions", model, apiKey, systemPrompt, userText, screenshotBase64)
+            "DeepSeek" -> callOpenAiCompatible("https://api.deepseek.com/chat/completions", model, apiKey, systemPrompt, userText, null)
+            "Mistral" -> callOpenAiCompatible("https://api.mistral.ai/v1/chat/completions", model, apiKey, systemPrompt, userText, if (model.contains("pixtral")) screenshotBase64 else null)
+            "xAI (Grok)" -> callOpenAiCompatible("https://api.x.ai/v1/chat/completions", model, apiKey, systemPrompt, userText, null)
+            "Together" -> callOpenAiCompatible("https://api.together.xyz/v1/chat/completions", model, apiKey, systemPrompt, userText, null)
+            "NVIDIA" -> callOpenAiCompatible("https://integrate.api.nvidia.com/v1/chat/completions", model, apiKey, systemPrompt, userText, screenshotBase64)
+            "Anthropic (Claude)" -> callAnthropic(model, apiKey, systemPrompt, userText, screenshotBase64)
+            "Custom (OpenAI API)" -> {
+                val ep = customEndpointUrl.trim().ifBlank { "https://api.openai.com/v1/chat/completions" }
+                callOpenAiCompatible(ep, model, apiKey, systemPrompt, userText, screenshotBase64)
+            }
+            else -> {
+                val candidates = listOf(model, "gemini-2.5-flash", "gemini-2.5-flash-lite").distinct()
+                var last = ""
+                for ((idx, m) in candidates.withIndex()) {
+                    last = try {
+                        callGemini(m, apiKey, systemPrompt, userText, screenshotBase64)
+                    } catch (e: Exception) {
+                        "Ошибка ИИ: ${e.message ?: "network error"}"
+                    }
+                    if (!last.startsWith("Ошибка ИИ:") || !isOverloadError(last)) {
+                        return last
+                    }
+                    if (idx < candidates.lastIndex) {
+                        try { Thread.sleep(600L) } catch (_: Exception) {}
+                    }
+                }
+                last
+            }
+        }
+    }
+
+    private fun callAnthropic(
+        model: String,
+        apiKey: String,
+        systemPrompt: String,
+        userText: String,
+        screenshotBase64: String?
+    ): String {
+        val url = URL("https://api.anthropic.com/v1/messages")
+        val contentArr = JSONArray()
+        if (!screenshotBase64.isNullOrBlank()) {
+            contentArr.put(
+                JSONObject()
+                    .put("type", "image")
+                    .put(
+                        "source",
+                        JSONObject()
+                            .put("type", "base64")
+                            .put("media_type", "image/jpeg")
+                            .put("data", screenshotBase64)
+                    )
             )
         }
+        contentArr.put(JSONObject().put("type", "text").put("text", userText))
+        val payload = JSONObject()
+            .put("model", model)
+            .put("max_tokens", 1024)
+            .put("system", systemPrompt)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+        val resp = postJson(
+            url,
+            payload.toString(),
+            mapOf(
+                "x-api-key" to apiKey,
+                "anthropic-version" to "2023-06-01"
+            )
+        )
+        val json = JSONObject(resp)
+        if (json.has("error")) {
+            return "Ошибка ИИ: " + json.getJSONObject("error").optString("message", "unknown")
+        }
+        return json.getJSONArray("content")
+            .getJSONObject(0)
+            .optString("text", "Пустой ответ")
     }
 
     private fun callGemini(
