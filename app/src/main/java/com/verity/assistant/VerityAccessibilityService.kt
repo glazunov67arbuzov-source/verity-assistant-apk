@@ -49,10 +49,16 @@ class VerityAccessibilityService : AccessibilityService() {
         if (instance === this) instance = null
     }
 
-    fun getActivePackageName(): String = rootInActiveWindow?.packageName?.toString().orEmpty()
+    private fun safeRoot(): AccessibilityNodeInfo? = try {
+        rootInActiveWindow
+    } catch (_: Exception) {
+        null
+    }
+
+    fun getActivePackageName(): String = safeRoot()?.packageName?.toString().orEmpty()
 
     fun findNodeCenter(target: String): Pair<Int, Int>? {
-        val root = rootInActiveWindow ?: return null
+        val root = safeRoot() ?: return null
         val node = findBestNodeByText(root, target) ?: return null
         val r = Rect()
         node.getBoundsInScreen(r)
@@ -61,7 +67,7 @@ class VerityAccessibilityService : AccessibilityService() {
 
     fun describeScreen(): String {
         val dm = resources.displayMetrics
-        val root = rootInActiveWindow ?: return "Screen: ${dm.widthPixels}x${dm.heightPixels}"
+        val root = safeRoot() ?: return "Screen: ${dm.widthPixels}x${dm.heightPixels}"
         val lines = mutableListOf<String>()
         lines.add("Screen: ${dm.widthPixels}x${dm.heightPixels}, Package: ${root.packageName ?: "unknown"}")
         collectNodes(root, lines, 0)
@@ -69,7 +75,7 @@ class VerityAccessibilityService : AccessibilityService() {
     }
 
     fun readChatContextText(): String {
-        val root = rootInActiveWindow ?: return ""
+        val root = safeRoot() ?: return ""
         val chunks = mutableListOf<String>()
         fun walk(n: AccessibilityNodeInfo?, d: Int) {
             if (n == null || d > 20 || chunks.size >= 80) return
@@ -177,7 +183,7 @@ class VerityAccessibilityService : AccessibilityService() {
     }
 
     fun tapTarget(target: String, x: Int, y: Int, normalized: Boolean = false): Boolean {
-        val root = rootInActiveWindow
+        val root = safeRoot()
         if (root != null && target.isNotBlank()) {
             val matched = findBestNodeByText(root, target)
             if (matched != null) {
@@ -203,7 +209,7 @@ class VerityAccessibilityService : AccessibilityService() {
         var px = if (x > 0) toScreenX(x.toFloat(), normalized) else resources.displayMetrics.widthPixels / 2f
         var py = if (y > 0) toScreenY(y.toFloat(), normalized) else resources.displayMetrics.heightPixels / 2f
 
-        val root = rootInActiveWindow
+        val root = safeRoot()
         if (root != null && target.isNotBlank()) {
             val matched = findBestNodeByText(root, target)
             if (matched != null) {
@@ -219,7 +225,7 @@ class VerityAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, dur))
             .build()
-        return dispatchGesture(gesture, null, null)
+        return try { dispatchGesture(gesture, null, null) } catch (_: Exception) { false }
     }
 
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 350L, normalized: Boolean = true): Boolean {
@@ -234,7 +240,7 @@ class VerityAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(80L, 5000L)))
             .build()
-        return dispatchGesture(gesture, null, null)
+        return try { dispatchGesture(gesture, null, null) } catch (_: Exception) { false }
     }
 
     fun scrollDirection(direction: String): Boolean {
@@ -300,11 +306,11 @@ class VerityAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
             .build()
-        return dispatchGesture(gesture, null, null)
+        return try { dispatchGesture(gesture, null, null) } catch (_: Exception) { false }
     }
 
     fun typeText(text: String, submit: Boolean = false): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = safeRoot() ?: return false
         val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditable(root) ?: return false
         target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -325,7 +331,7 @@ class VerityAccessibilityService : AccessibilityService() {
     }
 
     fun pressEnter(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = safeRoot() ?: return false
         val editTarget = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditable(root)
 
         // 1. Ищем кнопку отправки по тексту / описанию / resourceId (включая родительские кликабельные ноды и тап по координатам)
