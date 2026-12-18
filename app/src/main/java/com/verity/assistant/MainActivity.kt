@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLogger.install(this)
         val prefs = getSharedPreferences("verity_prefs", MODE_PRIVATE)
         val d = resources.displayMetrics.density
         val curMood = MoodManager.getMood(this)
@@ -74,7 +75,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
         }
         val verBadge = TextView(this).apply {
-            text = "v4.5"
+            text = "v4.6"
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -447,6 +448,7 @@ class MainActivity : AppCompatActivity() {
         addActionBtn("🎭 Персонажи (ZIP / клеточки JSON + Промпты)") { openCharactersDialog() }
         addActionBtn("🔐 Разрешения и Защита от закрытия") { openPermissionsFlow() }
         addActionBtn("📱 Виджеты на рабочий стол (3 размера)") { openWidgetInfoDialog() }
+        addActionBtn("🐞 Последний краш (показать / скопировать)") { openLastCrashDialog() }
 
         root.addView(makeToggleRow("🎨 Рисует сам (ИИ сам строит штрихи)", prefs.getBoolean("ai_free_draw", false)) { on ->
             prefs.edit().putBoolean("ai_free_draw", on).apply()
@@ -854,14 +856,22 @@ class MainActivity : AppCompatActivity() {
             openPermissionsFlow()
             return
         }
-        val intent = Intent(this, FloatingVerityService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
+        try {
+            val intent = Intent(this, FloatingVerityService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            launchBtn.text = "■ Остановить Верити"
+            Toast.makeText(this, "Верити запущен на экране!", Toast.LENGTH_SHORT).show()
+        } catch (e: Throwable) {
+            AlertDialog.Builder(this)
+                .setTitle("Ошибка запуска Верити")
+                .setMessage(e.toString())
+                .setPositiveButton("Ок", null)
+                .show()
         }
-        launchBtn.text = "■ Остановить Верити"
-        Toast.makeText(this, "Верити запущен на экране!", Toast.LENGTH_SHORT).show()
     }
 
     private fun openDeveloperPasswordDialog() {
@@ -1000,16 +1010,58 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openWidgetInfoDialog() {
+        val options = arrayOf(
+            "➕ Добавить: Квадрат 2×2",
+            "➕ Добавить: Средний 3×2",
+            "➕ Добавить: Большой 4×3 (с настроением)",
+            "ℹ️ Как добавить вручную (Xiaomi / MIUI / HyperOS)"
+        )
         AlertDialog.Builder(this)
             .setTitle("📱 Виджеты Верити (3 размера)")
-            .setMessage(
-                "Удерживай пустое место на рабочем столе -> «Виджеты» -> найди «Верити Ассистент».\n\n" +
-                "Доступны 3 размера:\n" +
-                "• Верити (Квадрат 2×2)\n" +
-                "• Верити (Средний Duolingo 3×2)\n" +
-                "• Верити (Большой 4×3 с настроением)"
-            )
-            .setPositiveButton("Ок", null)
+            .setItems(options) { _, which ->
+                val result = when (which) {
+                    0 -> VerityWidgetHelper.requestPinWidget(this, VerityWidgetSmallProvider::class.java)
+                    1 -> VerityWidgetHelper.requestPinWidget(this, VerityWidgetMediumProvider::class.java)
+                    2 -> VerityWidgetHelper.requestPinWidget(this, VerityWidgetLargeProvider::class.java)
+                    else -> false to "Удерживай пустое место на рабочем столе → «Виджеты» → «Верити Ассистент».\n\nНа Xiaomi / MIUI / HyperOS также проверь: Настройки → Приложения → Верити Ассистент → Другие разрешения → «Ярлыки на рабочем столе»."
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(if (result.first) "Готово" else "Инструкция")
+                    .setMessage(result.second)
+                    .setPositiveButton("Ок", null)
+                    .show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun openLastCrashDialog() {
+        val log = CrashLogger.readLastCrash(this)
+        if (log.isBlank()) {
+            AlertDialog.Builder(this)
+                .setTitle("🐞 Лог крашей")
+                .setMessage("Пока ни одного краша не записано ✓")
+                .setPositiveButton("Ок", null)
+                .show()
+            return
+        }
+        val scroll = ScrollView(this)
+        val tv = TextView(this).apply {
+            text = log
+            textSize = 11f
+            setTextIsSelectable(true)
+            setPadding(36, 20, 36, 20)
+        }
+        scroll.addView(tv)
+        AlertDialog.Builder(this)
+            .setTitle("🐞 Последний краш")
+            .setView(scroll)
+            .setPositiveButton("Копировать") { _, _ -> copyText("Лог краша", log) }
+            .setNeutralButton("Очистить") { _, _ ->
+                CrashLogger.clearLastCrash(this)
+                Toast.makeText(this, "Лог краша очищен", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
             .show()
     }
 
